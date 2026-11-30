@@ -3,6 +3,16 @@ import { zWhoopCallbackQuery } from '#shared/utils/schemas'
 const WHOOP_TOKEN_URL = 'https://api.prod.whoop.com/oauth/oauth2/token'
 
 export default defineEventHandler(async (event) => {
+  // The one GET on this site that writes. With 0-RTT on for the zone, a GET can arrive as TLS
+  // early data, which a party who recorded it can replay — and a replay here would spend the
+  // single-use OAuth code a second time (Whoop may answer a reused code by revoking the tokens
+  // it issued). Cloudflare marks such requests `Early-Data: 1`; 425 tells the browser to send it
+  // again once the handshake is done (RFC 8470), when it can no longer be replayed. Before
+  // anything else, so the refused attempt leaves the state cookie alone for the retry.
+  if (getHeader(event, 'early-data') === '1') {
+    throw createError({ statusCode: 425, message: 'Too Early' })
+  }
+
   // The browser redirect from Whoop carries the owner's cookies; the state cookie alone
   // shouldn't be the only gate on storing new tokens.
   requireOwner(event)
