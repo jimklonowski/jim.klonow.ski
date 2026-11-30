@@ -370,6 +370,22 @@ export function checkpointStates(cycle: Cycle, drawDates: string[], today: strin
 }
 
 /**
+ * The other cycles whose marker goals still gate something: not finished, not the one already
+ * shown, and carrying at least one goal of their own. The home strip talks about ONE cycle
+ * (relevantCycle, below) and an active one wins — so a seven-month course hid the GO / NO-GO of
+ * the run planned after it for as long as the course ran, which is exactly when its gating
+ * markers are being worked on (audit #44 item 64). One under way first, then by start, a
+ * committed start before a pencilled-in one.
+ */
+export function gatedCyclesBeside(cycles: readonly Cycle[], shown: Pick<Cycle, 'id'> | null, goals: ReadonlyArray<{ cycle_id: number | null }>, today: string): Cycle[] {
+  const gated = new Set(goals.map(g => g.cycle_id).filter((id): id is number => id != null))
+  const rank = (c: Cycle) => (cycleStatusOn(c, today) === 'active' ? 0 : isTentative(c) ? 2 : 1)
+  return cycles
+    .filter(c => c.id != null && c.id !== shown?.id && gated.has(c.id) && cycleStatusOn(c, today) !== 'done')
+    .sort((a, b) => rank(a) - rank(b) || a.start_date.localeCompare(b.start_date))
+}
+
+/**
  * The one cycle the home dashboard should talk about: an active one wins, else the nearest
  * upcoming, else one that ended recently enough that the recovery story is still live (its
  * recovery-draw window plus a week of grace). Null when cycles are ancient history.

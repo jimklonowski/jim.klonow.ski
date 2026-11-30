@@ -180,6 +180,35 @@
         >{{ chip.text }}</span>
       </div>
     </template>
+
+    <!-- Every other unfinished cycle that marker goals gate (audit #44 item 64). The strip
+         above talks about one cycle, and a running one wins: while a long course ran, the
+         GO / NO-GO of the run planned after it was nowhere on this page — for the very months
+         its gating markers are being worked on. Two lines each: which run and when, and its
+         verdict, both opening its dossier. -->
+    <div
+      v-for="g in gated"
+      :key="g.id"
+      class="mt-2.5 pt-2 border-t border-dashed border-line text-small"
+      data-gated-cycle
+    >
+      <div class="flex items-baseline gap-2.5">
+        <span class="shrink-0 text-label text-faint tracking-[0.08em]">{{ g.tag }}</span>
+        <NuxtLink
+          :to="g.to"
+          class="text-hi hover:text-accent min-w-0"
+        >{{ g.name }}</NuxtLink>
+        <span class="ml-auto shrink-0 text-meta text-muted whitespace-nowrap">{{ g.when }}</span>
+      </div>
+      <div class="flex gap-2.5 mt-1">
+        <span class="text-ghost shrink-0">└</span>
+        <NuxtLink
+          :to="g.to"
+          class="min-w-0 hover:text-accent"
+          :class="g.line.class"
+        >{{ g.line.text }}</NuxtLink>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -191,7 +220,7 @@ import { BIOMARKERS, getStatus } from '~/data/biomarkers'
 import type { Cycle } from '#shared/utils/cycles'
 import {
   BASELINE_LOOKBACK_DAYS, GATING_MARKERS, checkpointStates, cycleEnd, cycleProgress,
-  cycleStatusOn, doseLabelOf, relevantCycle, tentativeStartLabel
+  cycleStatusOn, doseLabelOf, gatedCyclesBeside, relevantCycle, tentativeStartLabel
 } from '#shared/utils/cycles'
 import { diffDays } from '#shared/utils/dates'
 import { slotKeyOn, markerSlotLabel } from '#shared/utils/estradiol'
@@ -252,9 +281,10 @@ const { data: labNotes } = useLabNotes()
 // rules: the turnover windows after each dose change (planned cycles folded in, as that page
 // builds them) and the phlebotomy log (audit #44 item 16).
 const { data: phlebData } = usePhlebotomies()
-const goalsLine = computed(() => {
-  if (!cycle.value) return null
-  const goals = goalsForCycle(goalsData.value ?? [], cycle.value.id)
+/** A cycle's goals as one line — "goals NO-GO · 1/3 met · Estradiol under 100 pg/mL not met" —
+ * or null when no goal bears on it. */
+function goalsLineFor(c: Cycle) {
+  const goals = goalsForCycle(goalsData.value ?? [], c.id)
   if (!goals.length) return null
   const caveats = labNotes.value?.caveats ?? {}
   const spans = [...protocolRules.value, ...protocolStanding.value, ...courseCaveatSpans(props.cycles, props.entries)]
@@ -279,7 +309,23 @@ const goalsLine = computed(() => {
     text: `goals ${VERDICT_WORD[s.verdict]} · ${s.met}/${s.total} met · ${detail}`,
     class: s.verdict === 'go' ? 'text-accent' : s.verdict === 'no-go' ? 'text-danger' : 'text-muted'
   }
-})
+}
+const goalsLine = computed(() => (cycle.value ? goalsLineFor(cycle.value) : null))
+
+// The other cycles goals gate (gatedCyclesBeside), each with its verdict line and when it is:
+// the day count for one under way, the pencilled-in period for one with no start day, else
+// the start date and how far off it is.
+const gated = computed(() => gatedCyclesBeside(props.cycles, cycle.value, goalsData.value ?? [], today.value).flatMap((c) => {
+  const line = goalsLineFor(c)
+  if (!line) return []
+  const running = cycleStatusOn(c, today.value) === 'active'
+  const p = cycleProgress(c, today.value)
+  const days = diffDays(today.value, c.start_date)
+  const when = running
+    ? `day ${p.day}/${p.totalDays}`
+    : tentativeStartLabel(c) ?? `${formatDate(c.start_date, c.start_date.slice(0, 4) === today.value.slice(0, 4) ? 'monthDay' : 'short')} · in ${days} d`
+  return [{ id: c.id, name: c.name, to: `/journal/cycle/${c.id}`, tag: running ? 'ALSO RUNNING' : 'AHEAD', when, line }]
+}))
 
 /** Newest draw on file — the baseline candidate for a cycle with no dated window. */
 const latestDraw = computed(() =>

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   checkpointStates, cycleEnd, cycleProgress, cycleRules, cycleStatusOn,
-  durationLabel, isTentative, itemWindow, mergeRules, periodLabel, plannedDoses, plannedEnd,
+  durationLabel, gatedCyclesBeside, isTentative, itemWindow, mergeRules, periodLabel, plannedDoses, plannedEnd,
   relevantCycle, startAnchor, tentativeStartLabel
 } from '../shared/utils/cycles.ts'
 import { shiftDays } from '../shared/utils/dates.ts'
@@ -172,6 +172,34 @@ test('checkpoints: missed when the window passes with no draw; short cycles drop
 
   const short = run({ planned_weeks: 6 })
   assert.ok(!checkpointStates(short, [], '2026-09-14').some(s => s.key === 'mid'))
+})
+
+// Audit #44 item 64: the strip talks about one cycle; these are the others whose goals still gate
+// something, so their GO / NO-GO stays on the page.
+test('gatedCyclesBeside: the unfinished cycles with goals of their own, other than the one shown', () => {
+  const today = '2026-12-01'
+  const course = run({ id: 4, name: 'Course', start_date: '2026-11-07', planned_weeks: 30 })
+  const primoRun = run({ id: 7, name: 'Primo spring', start_date: '2027-04-05' })
+  const loose = run({ id: 8, name: 'Someday', start_date: '2027-01-01', start_precision: 'quarter' })
+  const finished = run({ id: 9, name: 'Old', start_date: '2025-01-05', planned_weeks: 8 })
+  const goals = [{ cycle_id: 7 }, { cycle_id: 7 }, { cycle_id: null }, { cycle_id: 9 }]
+  const ids = (shown, g = goals, cycles = [finished, loose, primoRun, course]) => gatedCyclesBeside(cycles, shown, g, today).map(c => c.id)
+
+  // The course is running, so it is the one shown: the Primo run's verdict must not vanish.
+  assert.equal(relevantCycle([finished, loose, primoRun, course], today).id, 4)
+  assert.deepEqual(ids(course), [7])
+  // The shown cycle is never listed twice, a standing goal (no cycle) lists nothing by itself,
+  // and a finished cycle's goals gate nothing any more.
+  assert.deepEqual(ids(primoRun), [])
+  assert.deepEqual(ids(course, [{ cycle_id: null }]), [])
+  assert.deepEqual(ids(course, [{ cycle_id: 9 }]), [])
+  assert.deepEqual(ids(null, []), [])
+  // With nothing shown, every gated one is listed.
+  assert.deepEqual(ids(null), [7])
+  // Order: one under way, then a committed start, then a pencilled-in one — whatever their dates.
+  const also = run({ id: 5, name: 'Also running', start_date: '2026-10-01' })
+  const all = [{ cycle_id: 8 }, { cycle_id: 7 }, { cycle_id: 5 }]
+  assert.deepEqual(ids(course, all, [loose, primoRun, also, course]), [5, 7, 8])
 })
 
 test('relevantCycle: active beats upcoming beats recently-done, ancient history is null', () => {
