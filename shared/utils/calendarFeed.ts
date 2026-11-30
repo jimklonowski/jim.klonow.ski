@@ -9,8 +9,8 @@
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
 import {
-  ISOTRETINOIN, RECHECK_WINDOW_DAYS, baselineDrawDate, courseDoses, courseLadder, courseStats, isotretinoinCycle,
-  plannedMgPerDay, recheckDraw
+  ISOTRETINOIN, RECHECK_WINDOW_DAYS, baselineDrawDate, cleanReadFrom, courseDoses, courseLadder, courseRetests, courseStats,
+  doseSteps, hasCourseMarkers, isotretinoinCycle, plannedMgPerDay, recheckDraw, requiredLabs
 } from './accutane.ts'
 import { checkpointStates, cycleEnd, cycleStatusOn, isTentative, type Cycle } from './cycles.ts'
 import { shiftDays } from './dates.ts'
@@ -51,6 +51,8 @@ export interface CalendarInputs {
   vaccinations: readonly Vaccination[]
   phlebotomies: readonly Phlebotomy[]
   journal: readonly CalendarJournalRow[]
+  /** Markers the owner is not tracking (the profile's `retest_untracked`): no retest event. */
+  untracked?: ReadonlySet<string>
 }
 
 /** The evening-before alarm for a draw (20:00 on an all-day event's eve) and the morning alarm
@@ -133,21 +135,36 @@ export function calendarEvents(inputs: CalendarInputs, today: string, uidDomain:
     const stats = courseStats(course, courseDoses(inputs.journal), weight, today, plannedMgPerDay(course))
     const planStates = states.filter(s => s.plan.cycle_id === course.id || s.plan.cycle_id == null).map(s => ({ date: s.plan.date, status: s.status }))
     const recheck = recheckDraw(inputs.labs, planStates, course.start_date)
-    const rungs = courseLadder(stats, today, baselineDrawDate(inputs.labs, course.start_date), recheck)
+    // The labs after the first recheck (item 65), as the course page builds them.
+    const clean = cleanReadFrom(stats.end)
+    const required = requiredLabs(inputs.labs, planStates, stats.start, stats.end)
+    const rungs = courseLadder(stats, today, baselineDrawDate(inputs.labs, course.start_date), recheck, {
+      steps: doseSteps(course, courseDoses(inputs.journal)),
+      required,
+      cleanDrawDate: inputs.labs.filter(d => d.date >= clean && hasCourseMarkers(d)).map(d => d.date).sort()[0] ?? null
+    })
     const SUMMARIES: Record<string, string> = {
       start: 'Course starts',
       lower: 'Course: lower target reached (projected)',
       upper: 'Course: upper target reached (projected)',
       end: 'Course: last capsule (planned)',
+      // Unbooked only: once a draw is planned for them, that draw's own event stands in.
+      required: 'Course: labs required before the next script',
       donation: 'Course: blood donation OK again',
+      clean: 'Course: lipids and liver readable again',
       procedures: 'Course: wax and laser OK again'
     }
     for (const r of rungs) {
-      if (r.tier !== 'course' || r.state === 'done' || r.state === 'missed' || !r.date || r.date < today) continue
-      const summary = SUMMARIES[r.key]
+      if (r.tier !== 'course' || r.state === 'done' || r.state === 'missed' || !r.date) continue
+      if (r.key === 'required' && required.plan) continue
+      // The required labs past their day with nothing booked are still owed: dated today and
+      // marked, as an overdue retest is. Every other rung behind us is simply behind us.
+      const owed = r.key === 'required' && r.date < today
+      if (r.date < today && !owed) continue
+      const summary = owed ? 'Course: required labs overdue' : r.key.startsWith('step-') ? 'Course: dose change (planned)' : SUMMARIES[r.key]
       // The recheck is a planned draw's event when one is booked; unbooked, its window is below.
       if (!summary) continue
-      out.push({ uid: uid('course', `${course.id}-${r.key}`), start: r.date, summary, description: `${r.label}: ${r.detail}`, alarm: { trigger: MORNING_ALARM, text: summary } })
+      out.push({ uid: uid('course', `${course.id}-${r.key}`), start: owed ? today : r.date, summary, description: `${r.label}: ${r.detail}`, alarm: { trigger: MORNING_ALARM, text: summary } })
     }
     if (!recheck) {
       const from = shiftDays(course.start_date, RECHECK_WINDOW_DAYS.from)
@@ -197,8 +214,11 @@ export function calendarEvents(inputs: CalendarInputs, today: string, uidDomain:
   // dated the due day or today once overdue. A booked draw near the due date covers it, so the
   // draw's own event stands in. The marker's key, not its reading, names the event: a calendar
   // syncs on to whatever the phone shares.
-  for (const d of markersDue(inputs.labs, inputs.plans, today)) {
-    if (d.planned) continue
+  // While a course runs, the markers it moves take its dates (courseRetests) — and those are on
+  // the calendar already as the course's own events above, so they are not repeated per marker.
+  const overrides = courseRetests(inputs.cycles, inputs.labs, states.map(s => ({ date: s.plan.date, status: s.status })), today)
+  for (const d of markersDue(inputs.labs, inputs.plans, today, RETEST_RULES, undefined, { overrides, untracked: inputs.untracked })) {
+    if (d.planned || d.reason) continue
     const rule = RETEST_RULES[d.key]!
     out.push({
       uid: uid('retest', d.key),

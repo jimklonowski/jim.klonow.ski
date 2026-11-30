@@ -312,7 +312,7 @@
 </template>
 
 <script setup lang="ts">
-import { donationDeferral } from '#shared/utils/accutane'
+import { courseRetests, donationDeferral } from '#shared/utils/accutane'
 import { bpGoal, bpWeekAverage } from '#shared/utils/bloodPressure'
 import { ageOn } from '#shared/utils/clinicalCalcs'
 import { cycleProgress, cycleStatusOn } from '#shared/utils/cycles'
@@ -325,9 +325,9 @@ import { isCensored } from '#shared/utils/labNotes'
 import { printedRangeNote, readingOn, readingRangeText, readingValueText } from '#shared/utils/labReadings'
 import { CURRENT_WINDOW_DAYS, currentReadings, entriesAsOf } from '#shared/utils/labsTimeline'
 import { fmtMarkerValue } from '#shared/utils/markerValue'
-import { countdownLabel, drawLabel, nextPlannedDraw, purposeLines } from '#shared/utils/plannedDraws'
+import { countdownLabel, drawLabel, nextPlannedDraw, plannedDrawStates, purposeLines } from '#shared/utils/plannedDraws'
 import { cadenceOf, ruleActiveOn } from '#shared/utils/protocolRules'
-import { markersDue } from '#shared/utils/retest'
+import { RETEST_RULES, markersDue, parseUntracked } from '#shared/utils/retest'
 import { vaccineCoverage } from '#shared/utils/vaccines'
 import { describeTrend, weighInsOf, weightTrend } from '#shared/utils/weightTrend'
 import { BIOMARKERS, getStatus, isEchoOnly } from '~/data/biomarkers'
@@ -497,7 +497,14 @@ const nextDraw = computed(() => {
   return `${formatDate(s.plan.date, 'long')} (${when}) — ${drawLabel(s.plan)}${q.length ? `. To answer: ${q.join('; ')}` : ''}.`
 })
 const dueLine = computed(() => {
-  const due = markersDue(draws.value, plannedData.value ?? [], asOf.value)
+  // As /labs lists them: a course's own dates for the markers it moves, and nothing for a
+  // marker that is not tracked (audit #44 item 65).
+  const plans = plannedData.value ?? []
+  const planStates = plannedDrawStates([...plans], draws.value.map(d => d.date), asOf.value).map(s => ({ date: s.plan.date, status: s.status }))
+  const due = markersDue(draws.value, plans, asOf.value, RETEST_RULES, undefined, {
+    overrides: courseRetests(cyclesData.value ?? [], draws.value, planStates, asOf.value),
+    untracked: parseUntracked(profileData.value?.retest_untracked)
+  })
   if (!due.length) return ''
   return `Retests due: ${due.map(d => `${BIOMARKERS[d.key]?.label ?? d.key} (${d.inDays < 0 ? `${-d.inDays} d overdue` : d.inDays === 0 ? 'today' : `in ${d.inDays} d`}${d.planned ? ', booked' : ''})`).join(', ')}.`
 })

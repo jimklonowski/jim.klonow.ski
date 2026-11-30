@@ -30,6 +30,12 @@ export interface ProfileField {
    * withheld from the doctor's curated view by the API.
    */
   tracker?: boolean
+  /**
+   * A setting of how the record is read (which markers run a retest clock), not a fact about
+   * the person: set where it applies, never listed on the /journal/vaccines card — but sent to
+   * every role, the doctor included, so every view of the record reads the same.
+   */
+  setting?: boolean
 }
 
 // ASCII minus on purpose — it survives copy/paste, search, and the AI prompt unchanged.
@@ -53,7 +59,10 @@ export const PROFILE_FIELDS: ProfileField[] = [
   { key: 'protein_target_g', label: 'Protein target', kind: 'number', min: 20, max: 500, unit: 'g', hint: 'per day, for the food card', tracker: true },
   // Grams of protein per pound of DEXA lean mass (audit #43 item 63): the target then follows
   // the latest scan instead of a number typed once. 0.7–1 g/lb lean is the usual lifting range.
-  { key: 'protein_per_lb_lean', label: 'Protein per lb lean', kind: 'number', min: 0.3, max: 2, unit: 'g/lb', hint: 'per pound of DEXA lean mass; a fixed target overrides it', tracker: true }
+  { key: 'protein_per_lb_lean', label: 'Protein per lb lean', kind: 'number', min: 0.3, max: 2, unit: 'g/lb', hint: 'per pound of DEXA lean mass; a fixed target overrides it', tracker: true },
+  // The markers whose retest clock is switched off (audit #44 item 65; shared/utils/retest.ts
+  // parseUntracked): marker keys, comma-separated. Set from the MARKERS DUE list on /labs.
+  { key: 'retest_untracked', label: 'Markers not tracked', kind: 'text', placeholder: 'igf1,vitamin_d', hint: 'no retest reminders for these', pattern: /^[a-z0-9_]+(,[a-z0-9_]+)*$/, setting: true }
 ]
 
 /**

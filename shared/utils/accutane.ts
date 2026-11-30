@@ -270,13 +270,153 @@ export interface RecheckDraw {
 /** The first recheck: weeks 3–10 of the course (the lipid and liver moves show by week 4–8). */
 export const RECHECK_WINDOW_DAYS = { from: 14, to: 70 } as const
 
+// --- the labs after the first recheck (audit #44 item 65) ---
+
+/**
+ * The prescriber's required labs: lipids and liver this many days into the course, before the
+ * next script is released. Their lab instructions ask for nothing with the first month's script,
+ * require labs for the next, and leave anything later to the doctor — so this is the one draw
+ * with a date, and there is deliberately no "every N weeks" rule after it. A later recheck is a
+ * planned draw like any other.
+ */
+export const REQUIRED_LABS_DAY = 60
+/** How many days early a draw may be and still be those labs (a panel from the first month is not). */
+export const REQUIRED_LABS_EARLY_DAYS = 14
+/** A dose level has to hold for this many logged days before the log counts it as a step: one
+ * doubled day to make up a missed one is not a titration. */
+export const DOSE_STEP_HOLD_DAYS = 3
+
+export interface CourseDoseStep {
+  /** The first day at the new dose. */
+  date: string
+  fromMg: number
+  toMg: number
+  /** True while it is only on the cycle's plan; false once the dose log shows it. */
+  planned: boolean
+}
+
+/**
+ * The course's dose changes, oldest first: those the log shows (a new daily total that held for
+ * DOSE_STEP_HOLD_DAYS logged days), then any still ahead on the cycle's plan (a later item at a
+ * different daily dose). The log is the record: a planned step whose day has come and gone
+ * without the log following it is not a step.
+ */
+export function doseSteps(cycle: Cycle, doses: readonly CourseDose[]): CourseDoseStep[] {
+  const steps: CourseDoseStep[] = []
+  let level: number | null = null
+  let run: CourseDose[] = []
+  for (const d of doses) {
+    if (level == null) {
+      level = d.mg
+      continue
+    }
+    if (d.mg === level) {
+      run = []
+      continue
+    }
+    run = run.length && run[0]!.mg === d.mg ? [...run, d] : [d]
+    if (run.length >= DOSE_STEP_HOLD_DAYS) {
+      steps.push({ date: run[0]!.date, fromMg: level, toMg: d.mg, planned: false })
+      level = d.mg
+      run = []
+    }
+  }
+  // The plan's own steps, for the days the log has not reached — or has only just reached: a
+  // change in its first days is still "planned" until it has held.
+  const lastLogged = doses.at(-1)?.date ?? null
+  const settled = lastLogged ? shiftDays(lastLogged, -(DOSE_STEP_HOLD_DAYS - 1)) : null
+  const items = cycle.compounds
+    .filter(i => i.compound === ISOTRETINOIN)
+    .map(i => ({ from: shiftDays(cycle.start_date, (i.fromWeek - 1) * 7), mg: roundTo((i.unit === 'mcg' ? i.dose / 1000 : i.dose) * i.weekdays.length / 7, 2) }))
+    .sort((a, b) => a.from.localeCompare(b.from))
+  for (let i = 1; i < items.length; i++) {
+    const prev = items[i - 1]!
+    const item = items[i]!
+    if (item.mg === prev.mg || (settled != null && item.from < settled)) continue
+    if (steps.some(s => !s.planned && Math.abs(diffDays(s.date, item.from)) <= DOSE_STEP_HOLD_DAYS)) continue
+    steps.push({ date: item.from, fromMg: prev.mg, toMg: item.mg, planned: true })
+  }
+  return steps.sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export interface RequiredLabs {
+  /** The day the prescriber wants them by: day REQUIRED_LABS_DAY of the course. */
+  due: string
+  /** The draw that is them: the earliest with the course markers from EARLY_DAYS before `due` on. */
+  drawDate: string | null
+  /** With no draw yet, the open planned draw that would be them: one booked from EARLY_DAYS
+   * before `due` to OVERDUE_DAYS after it, the same reach a booking has over a retest clock. */
+  plan: { date: string, status: PlannedDrawStatus } | null
+}
+
+/** The prescriber's required labs for a course starting `start`, against the draws and plans on file. */
+export function requiredLabs(labs: readonly LabDraw[], planned: ReadonlyArray<{ date: string, status: PlannedDrawStatus }>, start: string, end: string): RequiredLabs {
+  const due = shiftDays(start, REQUIRED_LABS_DAY - 1)
+  const from = shiftDays(due, -REQUIRED_LABS_EARLY_DAYS)
+  const drawDate = labs.filter(d => d.date >= from && d.date <= end && hasCourseMarkers(d)).map(d => d.date).sort()[0] ?? null
+  const plan = drawDate
+    ? null
+    : planned.filter(p => p.date >= from && p.date <= shiftDays(due, OVERDUE_DAYS) && p.date <= end && p.status !== 'missed' && p.status !== 'done').sort((a, b) => a.date.localeCompare(b.date))[0] ?? null
+  return { due, drawDate, plan }
+}
+
+/** The first day a lipid or liver draw is no longer read on the drug: the day after the tail that
+ * courseCaveatSpans stars readings through (so the ladder, the goals and the stars agree). */
+export function cleanReadFrom(end: string): string {
+  return shiftDays(end, DONATION_DEFERRAL_DAYS + 1)
+}
+
+/** What the ladder shows of the labs after the first recheck. */
+export interface CourseLabPlan {
+  steps: readonly CourseDoseStep[]
+  required: RequiredLabs | null
+  /** A draw with the course markers on or after cleanReadFrom, when one is on file. */
+  cleanDrawDate: string | null
+}
+
+/** How a marker's retest clock runs instead of its standing cadence (retest.ts markersDue). */
+export interface CourseRetest {
+  due: string
+  /** The first day a draw can be the one that is due: a booking before it covers nothing. */
+  from: string
+  /** Said in place of "N-day cadence". */
+  reason: string
+}
+
+/**
+ * The retest clocks of the markers the course moves, while it has a say: from capsule one until
+ * a draw after the course's tail is on file. The standing cadence does not fit a course — a
+ * triglyceride over range on the drug would start a 90-day "flagged" clock, and the half-yearly
+ * one would come due mid-course for a reading that decides nothing. Instead:
+ *   - until the prescriber's required labs are on file, each is due the day those are;
+ *   - after that, the next reading that means anything is the first one after the course.
+ * Keyed by marker; a marker not in the result keeps its own clock. Empty before the course starts
+ * and for a tentative one.
+ */
+export function courseRetests(cycles: readonly Cycle[], labs: readonly LabDraw[], planned: ReadonlyArray<{ date: string, status: PlannedDrawStatus }>, today: string): Record<string, CourseRetest> {
+  const course = isotretinoinCycle(cycles, today)
+  if (!course || today < course.start_date) return {}
+  const end = cycleEnd(course)
+  const clean = cleanReadFrom(end)
+  const required = requiredLabs(labs, planned, course.start_date, end)
+  const out: Record<string, CourseRetest> = {}
+  for (const key of COURSE_MARKERS) {
+    // A reading of this marker after the tail hands the marker back to its own cadence.
+    if (labs.some(d => d.date >= clean && d.date <= today && d.markers[key] != null)) continue
+    out[key] = !required.drawDate && today <= end
+      ? { due: required.due, from: shiftDays(required.due, -REQUIRED_LABS_EARLY_DAYS), reason: `the prescriber's labs, day ${REQUIRED_LABS_DAY} of the course` }
+      : { due: clean, from: clean, reason: 'the first draw after the course — a reading on it is the drug' }
+  }
+  return out
+}
+
 /**
  * Two tiers. The COURSE tier is facts about this course — dated by the log, the labs and the
  * plan. The TYPICAL tier is what courses usually do, pinned to the calendar so the week reads
  * off the page, and labelled as population experience, never as a prediction (the ChatGPT
  * review's point two, taken).
  */
-export function courseLadder(stats: CourseStats, today: string, baselineDrawDate: string | null, recheck: RecheckDraw | null): CourseRung[] {
+export function courseLadder(stats: CourseStats, today: string, baselineDrawDate: string | null, recheck: RecheckDraw | null, labPlan: CourseLabPlan = { steps: [], required: null, cleanDrawDate: null }): CourseRung[] {
   const { start, end } = stats
   const done = (date: string | null) => date != null && date <= today
   // A baseline is a draw BEFORE capsule one: once the course has started, none can be taken.
@@ -299,6 +439,38 @@ export function courseLadder(stats: CourseStats, today: string, baselineDrawDate
             : windowPassed
               ? 'weeks 3–10 passed without lipids and liver — book them now'
               : 'weeks 4–8 — book lipids, liver, CBC and CK'
+  // The labs after the first recheck (item 65): each dose change as a dated fact, and the
+  // prescriber's required draw — which says how long after the latest step it falls, since a
+  // reading is of the dose that has had time to show.
+  const required = labPlan.required
+  const stepBefore = required ? labPlan.steps.filter(s => s.date <= required.due).at(-1) : undefined
+  const afterStep = required && stepBefore ? ` · ${diffDays(stepBefore.date, required.due)} days after the step to ${stepBefore.toMg} mg` : ''
+  // Once the course is over nothing waits on them any more: passed over, not owed.
+  const requiredMissed = required != null && !required.drawDate && today > end
+  const requiredDetail = !required
+    ? ''
+    : required.drawDate
+      ? 'lipids and liver, on file — the labs the next script waits for'
+      : requiredMissed
+        ? 'the course ended with none on file'
+        : required.plan
+          ? `planned — required before the next script${afterStep}`
+          : today > required.due
+            ? `overdue — required before the next script: book lipids, liver, CBC and CK${afterStep}`
+            : `required before the next script — book lipids, liver, CBC and CK${afterStep}`
+  const labRungs: Array<Omit<CourseRung, 'tier' | 'state'> & { done: boolean, missed?: boolean }> = [
+    ...labPlan.steps.map(s => ({
+      key: `step-${s.date}`,
+      label: `dose ${s.fromMg} → ${s.toMg} mg`,
+      detail: s.planned ? 'as planned on the cycle — the log decides the day' : 'from the dose log',
+      date: s.date,
+      done: !s.planned
+    })),
+    ...(required
+      ? [{ key: 'required', label: `prescriber's labs · day ${REQUIRED_LABS_DAY}`, detail: requiredDetail, date: required.drawDate ?? required.plan?.date ?? required.due, done: required.drawDate != null, missed: requiredMissed }]
+      : [])
+  ].sort((a, b) => a.date.localeCompare(b.date))
+  const clean = cleanReadFrom(end)
   const course: Array<Omit<CourseRung, 'tier' | 'state'> & { done: boolean, missed?: boolean }> = [
     {
       key: 'baseline',
@@ -321,6 +493,7 @@ export function courseLadder(stats: CourseStats, today: string, baselineDrawDate
       done: recheck?.onFile === true,
       missed: recheckMissed
     },
+    ...labRungs,
     {
       key: 'lower',
       label: `${COURSE_TARGET_MG_PER_KG.lower} mg/kg`,
@@ -337,6 +510,16 @@ export function courseLadder(stats: CourseStats, today: string, baselineDrawDate
     },
     { key: 'end', label: 'last capsule', detail: 'as planned on the cycle — a titration or a lapse moves it', date: end, done: today > end },
     { key: 'donation', label: 'blood donation ok', detail: `${DONATION_DEFERRAL_DAYS} days after the last dose`, date: shiftDays(end, DONATION_DEFERRAL_DAYS), done: today > shiftDays(end, DONATION_DEFERRAL_DAYS) },
+    // The first draw that is not read on the drug: what a lipid or liver goal waits for (item 63).
+    {
+      key: 'clean',
+      label: 'lipids · liver readable',
+      detail: labPlan.cleanDrawDate
+        ? 'the first draw after the course, on file'
+        : `${DONATION_DEFERRAL_DAYS + 1} days after the last dose — the first draw not read on the drug`,
+      date: labPlan.cleanDrawDate ?? clean,
+      done: labPlan.cleanDrawDate != null
+    },
     { key: 'procedures', label: 'wax · laser ok', detail: `${PROCEDURE_DEFERRAL_DAYS} days after the last dose — the skin scars easily until then`, date: shiftDays(end, PROCEDURE_DEFERRAL_DAYS), done: today > shiftDays(end, PROCEDURE_DEFERRAL_DAYS) }
   ]
   // "Here" is the first rung still open — a missed one is passed over, not sat on.

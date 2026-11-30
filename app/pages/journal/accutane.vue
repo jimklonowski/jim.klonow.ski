@@ -381,8 +381,8 @@
 <script setup lang="ts">
 import {
   COURSE_TARGET_MG_PER_KG, ISOTRETINOIN, PHOTO_BASELINE_LOOKBACK_DAYS, RESEARCH_TARGET_MG_PER_KG,
-  baselineDrawDate, courseDoses, courseLabs, courseLadder, courseStats, isotretinoinCycle, photoStrip, plannedMgPerDay,
-  recheckDraw, signalSummary, weeklySeries, type CourseMarkerRow
+  baselineDrawDate, cleanReadFrom, courseDoses, courseLabs, courseLadder, courseStats, doseSteps, hasCourseMarkers,
+  isotretinoinCycle, photoStrip, plannedMgPerDay, recheckDraw, requiredLabs, signalSummary, weeklySeries, type CourseMarkerRow
 } from '#shared/utils/accutane'
 import { cycleEnd, cycleProgress, isTentative } from '#shared/utils/cycles'
 import { shiftDays } from '#shared/utils/dates'
@@ -515,16 +515,29 @@ const lowerPct = computed(() => {
 // --- ladder ---
 const labs = computed(() => labsData.value ?? [])
 const baselineDate = computed(() => course.value ? baselineDrawDate(labs.value, course.value.start_date) : null)
-const recheck = computed(() => {
+// The cycle's own planned draws and any unassigned one, with their standing (a plan past its
+// date with no draw reads missed, and the ladder says so instead of "planned").
+const planStates = computed(() => {
   const c = course.value
-  if (!c) return null
-  // The cycle's own planned draws and any unassigned one, with their standing (a plan past its
-  // date with no draw reads missed, and the ladder says so instead of "planned").
+  if (!c) return []
   const plans = (plannedData.value ?? []).filter(p => p.cycle_id === c.id || p.cycle_id == null)
-  const states = plannedDrawStates(plans, labs.value.map(l => l.date), today.value).map(s => ({ date: s.plan.date, status: s.status }))
-  return recheckDraw(labs.value, states, c.start_date)
+  return plannedDrawStates(plans, labs.value.map(l => l.date), today.value).map(s => ({ date: s.plan.date, status: s.status }))
 })
-const rungs = computed(() => stats.value ? courseLadder(stats.value, today.value, baselineDate.value, recheck.value) : [])
+const recheck = computed(() => course.value ? recheckDraw(labs.value, planStates.value, course.value.start_date) : null)
+// The labs after the first recheck (item 65): each dose change, the prescriber's required
+// draw, and the first draw readable after the course.
+const labPlan = computed(() => {
+  const c = course.value
+  const s = stats.value
+  if (!c || !s) return undefined
+  const clean = cleanReadFrom(s.end)
+  return {
+    steps: doseSteps(c, doses.value),
+    required: requiredLabs(labs.value, planStates.value, s.start, s.end),
+    cleanDrawDate: labs.value.filter(d => d.date >= clean && hasCourseMarkers(d)).map(d => d.date).sort()[0] ?? null
+  }
+})
+const rungs = computed(() => stats.value ? courseLadder(stats.value, today.value, baselineDate.value, recheck.value, labPlan.value) : [])
 const courseRungs = computed(() => rungs.value.filter(r => r.tier === 'course'))
 const typicalRungs = computed(() => rungs.value.filter(r => r.tier === 'typical'))
 

@@ -193,6 +193,16 @@
           >{{ d.chip.text }}</span>
         </div>
       </div>
+      <!-- Why a course's markers are due when they are, once per reason (item 65): the
+           date is not their cadence's, and a tooltip says nothing on a phone. -->
+      <p
+        v-for="n in courseNotes"
+        :key="n.reason"
+        class="mt-1 text-meta text-faint"
+        data-due-note
+      >
+        {{ n.labels }} — due {{ formatDate(n.due, 'monthDay') }}: {{ n.reason }}
+      </p>
       <button
         v-if="isOwner && unbooked.length"
         type="button"
@@ -201,6 +211,48 @@
       >
         + book {{ unbooked.length === due.length ? 'these' : `the ${unbooked.length} unbooked` }} →
       </button>
+    </div>
+
+    <!-- Which markers run a retest clock at all (audit #44 item 65). A marker that was drawn
+         once and is not being followed nagged for good; switched off, it is never listed as due,
+         carried into "book these", or put on the calendar. Owner only to change; stored on the
+         profile as a setting every role reads, so the doctor's report lists the same retests. -->
+    <div
+      v-if="isOwner && draws.length"
+      class="mt-2"
+      data-tracking
+    >
+      <button
+        type="button"
+        class="text-label text-faint hover:text-accent cursor-pointer"
+        :aria-expanded="trackingOpen"
+        @click="trackingOpen = !trackingOpen"
+      >
+        {{ trackingOpen ? '▾' : '▸' }} retest tracking<span v-if="offCount"> · {{ offCount }} off</span>
+      </button>
+      <div
+        v-if="trackingOpen"
+        class="mt-1.5"
+      >
+        <p class="text-meta text-faint">
+          A marker switched off is never listed as due, booked from here, or put on the calendar. Its readings and its card stay as they are.
+        </p>
+        <div class="flex flex-wrap gap-1.5 mt-1.5">
+          <button
+            v-for="m in trackable"
+            :key="m.label"
+            type="button"
+            class="px-2 py-1 border text-meta cursor-pointer disabled:opacity-50"
+            :class="m.on ? 'border-line-accent text-accent' : 'border-line-soft text-faint line-through'"
+            :aria-pressed="m.on"
+            :disabled="savingTracking"
+            :title="m.on ? `${m.label}: ${m.cadence}. Click to stop tracking` : `${m.label}: not tracked. Click to track again`"
+            @click="toggleTracking(m)"
+          >
+            {{ m.label }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Everything else: later bookings, fulfilled plans, missed ones. Newest first. -->
@@ -270,7 +322,9 @@ import { countdownLabel, drawLabel, nextOpen, plannedDrawStates, prepReminders, 
 import { cycleCheckpoints } from '#shared/utils/cycles'
 import { diffDays } from '#shared/utils/dates'
 import { fmtMarkerValue } from '#shared/utils/markerValue'
-import { RETEST_RULES, cadenceText, markersDue, suggestedDrawDate, type RetestDraw } from '#shared/utils/retest'
+import { courseRetests } from '#shared/utils/accutane'
+import { isEstradiolKey } from '#shared/utils/estradiol'
+import { RETEST_RULES, cadenceText, dueReason, formatUntracked, markersDue, parseUntracked, suggestedDrawDate, type RetestDraw } from '#shared/utils/retest'
 import { BIOMARKERS, CATEGORY_LABELS } from '~/data/biomarkers'
 
 // The /labs planned-draws section: the next open plan (the countdown always; what it answers and
@@ -364,7 +418,14 @@ const footLine = computed(() => {
 // Each ruled marker whose clock has run down (or will within the month), with the reading it
 // started at; the chip says overdue / due in N / booked. The owner's "book these" opens the modal
 // with the date, a panel from the markers' categories and one purpose line per marker.
-const dueRaw = computed(() => markersDue(props.draws, props.plans, today.value))
+//
+// Two things set a marker's cadence aside (audit #44 item 65): a course that moves it gives it
+// the course's own date — the prescriber's labs, then the first draw after the course — and a
+// marker the owner is not tracking has no clock at all.
+const { data: profileData, refresh: refreshProfile } = useProfile()
+const untracked = computed(() => parseUntracked(profileData.value?.retest_untracked))
+const courseDue = computed(() => courseRetests(cycles.value, props.draws, states.value.map(s => ({ date: s.plan.date, status: s.status })), today.value))
+const dueRaw = computed(() => markersDue(props.draws, props.plans, today.value, RETEST_RULES, undefined, { overrides: courseDue.value, untracked: untracked.value }))
 const due = computed(() => dueRaw.value.map((d) => {
   const meta = BIOMARKERS[d.key]
   const label = meta?.label ?? d.key
@@ -379,11 +440,46 @@ const due = computed(() => dueRaw.value.map((d) => {
     last: d.last,
     lastText: `${fmtMarkerValue(d.last.value)}${meta?.unit ? ` ${meta.unit}` : ''}`,
     chip,
-    text: `${label}: ${cadenceText(RETEST_RULES[d.key]!, d.flagged)} from the ${d.last.date} reading → due ${d.due}`,
+    text: d.reason ? `${label}: ${dueReason(d)} → due ${d.due}` : `${label}: ${dueReason(d)} from the ${d.last.date} reading → due ${d.due}`,
     planned: d.planned
   }
 }))
 const unbooked = computed(() => due.value.filter(d => !d.planned))
+const courseNotes = computed(() => {
+  const by = new Map<string, { reason: string, due: string, labels: string[] }>()
+  for (const d of dueRaw.value) {
+    if (!d.reason) continue
+    const note = by.get(d.reason) ?? { reason: d.reason, due: d.due, labels: [] }
+    note.labels.push(BIOMARKERS[d.key]?.label ?? d.key)
+    by.set(d.reason, note)
+  }
+  return [...by.values()].map(n => ({ ...n, labels: n.labels.join(', ') }))
+})
+
+// --- which markers are tracked ---
+// One switch per ruled marker; estradiol's two assays run one clock, so they share one.
+const trackingOpen = ref(false)
+const trackable = computed(() => {
+  const out: Array<{ label: string, keys: string[], on: boolean, cadence: string }> = []
+  for (const [key, rule] of Object.entries(RETEST_RULES)) {
+    if (isEstradiolKey(key) && out.some(m => m.keys.some(isEstradiolKey))) {
+      out.find(m => m.keys.some(isEstradiolKey))!.keys.push(key)
+      continue
+    }
+    out.push({ label: isEstradiolKey(key) ? 'Estradiol' : BIOMARKERS[key]?.label ?? key, keys: [key], on: !untracked.value.has(key), cadence: cadenceText(rule, false) })
+  }
+  return out
+})
+const offCount = computed(() => trackable.value.filter(m => !m.on).length)
+const { run: toggleTracking, pending: savingTracking } = useSaveAction(async (m: { keys: string[], on: boolean }) => {
+  const next = new Set(untracked.value)
+  for (const key of m.keys) {
+    if (m.on) next.add(key)
+    else next.delete(key)
+  }
+  await $fetch('/api/journal/profile', { method: 'POST', body: { key: 'retest_untracked', value: formatUntracked(next) } })
+  await refreshProfile()
+}, { error: 'Could not save the tracking choice' })
 
 function bookDue() {
   const rows = unbooked.value

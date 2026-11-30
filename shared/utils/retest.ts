@@ -5,6 +5,12 @@
 // next draw, the "book these" preset carries them into the planned-draw form, and the calendar
 // feed (item 58) dates each unbooked one. Pure; tests/retest.test.mjs pins every rule.
 //
+// Two things can set a marker's clock aside (audit #44 item 65). A course of a medication that
+// moves the marker gives it a date of its own — the prescriber's labs, then the first draw after
+// the course (accutane.ts courseRetests) — because a reading on the drug starts no meaningful
+// cadence. And the owner can stop tracking a marker altogether (the profile's
+// `retest_untracked`): it is then never listed, booked or put on the calendar.
+//
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
 import { diffDays, shiftDays } from './dates.ts'
 import { estradiolKeyOn, isEstradiolKey } from './estradiol.ts'
@@ -76,6 +82,28 @@ export interface MarkerDue {
   inDays: number
   /** The open plan that covers it (booked no later than OVERDUE_DAYS after the due date), or null. */
   planned: PlannedDraw | null
+  /** Why it is due then, when something other than the cadence set the date (a course). */
+  reason?: string
+}
+
+/** What can set a marker's cadence aside. */
+export interface RetestOptions {
+  /** A due date in place of the cadence's, per marker (accutane.ts courseRetests). A booking
+   * before `from` is some other draw, and does not cover it. */
+  overrides?: Readonly<Record<string, { due: string, reason: string, from?: string }>>
+  /** Markers the owner is not tracking: never due. */
+  untracked?: ReadonlySet<string>
+}
+
+/** The profile's `retest_untracked` ("igf1,vitamin_d") as a set; blank or absent is none. */
+export function parseUntracked(value: string | null | undefined): Set<string> {
+  return new Set((value ?? '').split(',').map(k => k.trim()).filter(k => Object.hasOwn(RETEST_RULES, k)))
+}
+
+/** The set as the profile stores it: rule order, so the same choice is always the same text. */
+export function formatUntracked(keys: Iterable<string>): string {
+  const set = new Set(keys)
+  return Object.keys(RETEST_RULES).filter(k => set.has(k)).join(',')
 }
 
 /** Whether a reading of `key` runs the flagged clock. */
@@ -85,6 +113,11 @@ export function isFlaggedReading(rule: RetestRule, value: number): boolean {
   if (rule.flagAbove != null && value > rule.flagAbove) return true
   if (rule.flagBelow != null && value < rule.flagBelow) return true
   return false
+}
+
+/** Why a marker is due when it is: the course's reason when one set the date, else its cadence. */
+export function dueReason(d: Pick<MarkerDue, 'key' | 'flagged' | 'reason'>, rules: Record<string, RetestRule> = RETEST_RULES): string {
+  return d.reason ?? cadenceText(rules[d.key]!, d.flagged)
 }
 
 /** "42-day cadence while 50 or over" / "42-day cadence while under 38" / "90-day cadence". */
@@ -97,9 +130,10 @@ export function cadenceText(rule: RetestRule, flagged: boolean): string {
 /**
  * Every ruled marker with a reading on file whose next reading is due within DUE_HORIZON_DAYS
  * or overdue, soonest first. A marker never drawn has no clock. Only draws on or before `today`
- * count, so a view of an older day reads as that day did.
+ * count, so a view of an older day reads as that day did. `options` sets a clock aside: a date
+ * of its own while a course runs, or no clock at all for a marker that is not tracked.
  */
-export function markersDue(draws: readonly RetestDraw[], plans: readonly PlannedDraw[], today: string, rules: Record<string, RetestRule> = RETEST_RULES, horizonDays = DUE_HORIZON_DAYS): MarkerDue[] {
+export function markersDue(draws: readonly RetestDraw[], plans: readonly PlannedDraw[], today: string, rules: Record<string, RetestRule> = RETEST_RULES, horizonDays = DUE_HORIZON_DAYS, options: RetestOptions = {}): MarkerDue[] {
   const sorted = [...draws].filter(d => d.date <= today).sort((a, b) => a.date.localeCompare(b.date))
   const open = plannedDrawStates([...plans], sorted.map(d => d.date), today).filter(isOpen).map(s => s.plan)
   const out: MarkerDue[] = []
@@ -109,17 +143,21 @@ export function markersDue(draws: readonly RetestDraw[], plans: readonly Planned
   const estradiolNow = estradiolKeyOn([...sorted].reverse().find(d => estradiolKeyOn(d) != null))
   for (const [key, rule] of Object.entries(rules)) {
     if (isEstradiolKey(key) && key !== estradiolNow) continue
+    if (options.untracked?.has(key)) continue
     const last = [...sorted].reverse().find(d => d.markers[key] != null && Number.isFinite(d.markers[key]))
     if (!last) continue
     const value = last.markers[key] as number
-    const flagged = isFlaggedReading(rule, value)
-    const cadenceDays = flagged ? rule.flaggedDays! : rule.days
-    const due = shiftDays(last.date, cadenceDays)
+    // A course's date, when it has one for this marker, replaces the cadence's — and the flag
+    // with it: over range on the drug is the drug, and shortens nothing.
+    const course = options.overrides?.[key]
+    const flagged = !course && isFlaggedReading(rule, value)
+    const due = course ? course.due : shiftDays(last.date, flagged ? rule.flaggedDays! : rule.days)
+    const cadenceDays = course ? diffDays(last.date, due) : flagged ? rule.flaggedDays! : rule.days
     const inDays = diffDays(today, due)
     if (inDays > horizonDays) continue
     const cover = shiftDays(due, OVERDUE_DAYS)
-    const planned = open.filter(p => p.date <= cover).sort((a, b) => a.date.localeCompare(b.date))[0] ?? null
-    out.push({ key, last: { date: last.date, value }, flagged, cadenceDays, due, inDays, planned })
+    const planned = open.filter(p => p.date <= cover && (course?.from == null || p.date >= course.from)).sort((a, b) => a.date.localeCompare(b.date))[0] ?? null
+    out.push({ key, last: { date: last.date, value }, flagged, cadenceDays, due, inDays, planned, ...(course ? { reason: course.reason } : {}) })
   }
   return out.sort((a, b) => a.due.localeCompare(b.due) || a.key.localeCompare(b.key))
 }

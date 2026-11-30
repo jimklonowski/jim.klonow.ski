@@ -24,12 +24,14 @@ export default defineEventHandler(async (event) => {
 
   const db = getRealDb(event)
   const today = localToday()
-  const [plans, cycles, phlebotomies, labsRes, vaccRes] = await Promise.all([
+  const [plans, cycles, phlebotomies, labsRes, vaccRes, untrackedRow] = await Promise.all([
     loadPlannedDraws(db),
     loadCycles(db),
     loadPhlebotomies(db),
     db.prepare('SELECT date, markers, qualitative FROM labs_entries ORDER BY date ASC').all(),
-    db.prepare('SELECT id, date, vaccine, product, notes FROM vaccinations ORDER BY date ASC').all().catch(() => ({ results: [] }))
+    db.prepare('SELECT id, date, vaccine, product, notes FROM vaccinations ORDER BY date ASC').all().catch(() => ({ results: [] })),
+    // The markers whose retest clock is switched off (audit #44 item 65): no event for those.
+    db.prepare('SELECT value FROM profile WHERE key = ?1').bind('retest_untracked').first<{ value: string }>().catch(() => null)
   ])
   // Blood draws only: an echo-only row is a scan and dates no draw.
   const labs: CalendarLabDraw[] = ((labsRes.results ?? []) as Array<{ date: string, markers: string | null, qualitative: string | null }>)
@@ -53,7 +55,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const host = getRequestURL(event).hostname
-  const events = calendarEvents({ plans, labs, cycles, vaccinations, phlebotomies, journal }, today, host)
+  const events = calendarEvents({ plans, labs, cycles, vaccinations, phlebotomies, journal, untracked: parseUntracked(untrackedRow?.value) }, today, host)
   const body = renderIcs(events, { name: 'Health calendar', now: new Date() })
 
   setHeader(event, 'Content-Type', 'text/calendar; charset=utf-8')

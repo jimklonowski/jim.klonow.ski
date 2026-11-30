@@ -163,3 +163,42 @@ test('the iCalendar text: CRLF, folded at 75 octets, escaped, all-day with an ex
   assert.equal((ics.match(/BEGIN:VEVENT/g) ?? []).length, 2)
   assert.equal((ics.match(/BEGIN:VALARM/g) ?? []).length, 1)
 })
+
+// --- audit #44 item 65: the labs after the first recheck, and markers that are not tracked ---
+
+test('the course: the day-60 labs until they are booked, a planned dose step, the first clean read; its markers get no retest event of their own', () => {
+  const journal = [{ date: '2026-11-07', weight_lbs: 170.5, peptides: [{ compound: 'Isotretinoin', dose: 40, unit: 'mg' }] }, { date: '2026-11-08', peptides: [{ compound: 'Isotretinoin', dose: 40, unit: 'mg' }] }]
+  const stepped = { ...course, compounds: [{ ...course.compounds[0], toWeek: 4 }, { ...course.compounds[0], dose: 80, fromWeek: 5 }] }
+  const inputs = { ...empty, cycles: [stepped], labs: [lipids('2026-10-17')], journal }
+  const by = byUid(calendarEvents(inputs, TODAY, 'x.test'))
+  assert.deepEqual([by['course-4-required@x.test'].start, by['course-4-required@x.test'].summary], ['2027-01-05', 'Course: labs required before the next script'])
+  assert.match(by['course-4-required@x.test'].description, /31 days after the step to 80 mg$/)
+  assert.deepEqual([by['course-4-step-2026-12-05@x.test'].start, by['course-4-step-2026-12-05@x.test'].summary], ['2026-12-05', 'Course: dose change (planned)'])
+  assert.match(by['course-4-step-2026-12-05@x.test'].description, /^dose 40 → 80 mg/)
+  assert.deepEqual([by['course-4-clean@x.test'].start, by['course-4-clean@x.test'].summary], ['2027-09-20', 'Course: lipids and liver readable again'])
+  // Booked: the planned draw is the event.
+  const booked = byUid(calendarEvents({ ...inputs, plans: [plan(9, '2027-01-04', { cycle_id: 4 })] }, TODAY, 'x.test'))
+  assert.ok(!booked['course-4-required@x.test'] && booked['draw-9@x.test'])
+  // Past the day with nothing booked or drawn: still owed, dated today and marked.
+  const late = byUid(calendarEvents(inputs, '2027-01-10', 'x.test'))['course-4-required@x.test']
+  assert.deepEqual([late.start, late.summary], ['2027-01-10', 'Course: required labs overdue'])
+  // On file: nothing more to say.
+  assert.ok(!byUid(calendarEvents({ ...inputs, labs: [lipids('2026-10-17'), lipids('2027-01-04')] }, '2027-01-10', 'x.test'))['course-4-required@x.test'])
+
+  // Dec 20: LDL and triglycerides are due with those labs, 16 days out — inside the horizon, and
+  // not repeated per marker beside the course's own event. Hematocrit is not the course's: its
+  // own clock (flagged, due Nov 28) still gets its event.
+  const dec = byUid(calendarEvents(inputs, '2026-12-20', 'x.test'))
+  assert.ok(dec['course-4-required@x.test'])
+  assert.ok(!dec['retest-ldl@x.test'] && !dec['retest-triglycerides@x.test'])
+  assert.equal(dec['retest-hematocrit@x.test'].summary, 'Lab retest overdue')
+  // Without a course the same readings keep their cadence: unflagged lipids, 180 days, unlisted.
+  assert.ok(!byUid(calendarEvents({ ...empty, labs: [lipids('2026-10-17')] }, '2026-12-20', 'x.test'))['retest-ldl@x.test'])
+})
+
+test('a marker that is not tracked gets no retest event', () => {
+  const inputs = { ...empty, labs: [lipids('2026-10-17')] }
+  assert.ok(byUid(calendarEvents(inputs, TODAY, 'x.test'))['retest-hematocrit@x.test'])
+  assert.ok(!byUid(calendarEvents({ ...inputs, untracked: new Set(['hematocrit']) }, TODAY, 'x.test'))['retest-hematocrit@x.test'])
+  assert.ok(byUid(calendarEvents({ ...inputs, untracked: new Set(['ldl']) }, TODAY, 'x.test'))['retest-hematocrit@x.test'])
+})

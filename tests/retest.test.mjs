@@ -1,7 +1,7 @@
 // Retest cadence (shared/utils/retest.ts) — audit #43 item 66.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RETEST_RULES, cadenceText, isFlaggedReading, markersDue, suggestedDrawDate } from '../shared/utils/retest.ts'
+import { RETEST_RULES, cadenceText, dueReason, formatUntracked, isFlaggedReading, markersDue, parseUntracked, suggestedDrawDate } from '../shared/utils/retest.ts'
 import { HCT_LADDER, ladderRung } from '../shared/utils/hematocrit.ts'
 import { BIOMARKERS, getStatus } from '../app/data/biomarkers.ts'
 
@@ -89,4 +89,49 @@ test('the suggested booking date is the soonest unbooked due date, never before 
   const ahead = markersDue([draws[2]], [], '2026-12-20')
   assert.equal(suggestedDrawDate(ahead, '2026-12-20'), '2027-01-15', 'with only the Oct 17 draw, T and estradiol due Jan 15 are the soonest')
   assert.equal(suggestedDrawDate(markersDue(draws, [plan(1, '2026-11-03')], TODAY).filter(d => d.planned), TODAY), null, 'nothing unbooked')
+})
+
+// --- audit #44 item 65: a course's own dates, and markers that are not tracked ---
+
+test('an override replaces the cadence\'s date and its flag; an untracked marker has no clock', () => {
+  // LDL 110 on Sep 9 is on the half-yearly clock (Mar 8, unlisted). A course gives it its own day.
+  const over = markersDue(draws, [], TODAY, RETEST_RULES, undefined, { overrides: { ldl: { due: '2026-11-20', reason: 'the prescriber\'s labs, day 60 of the course' } } })
+  const ldl = over.find(d => d.key === 'ldl')
+  assert.deepEqual([ldl.due, ldl.inDays, ldl.flagged, ldl.cadenceDays, ldl.reason], ['2026-11-20', 10, false, 72, 'the prescriber\'s labs, day 60 of the course'])
+  assert.equal(dueReason(ldl), 'the prescriber\'s labs, day 60 of the course')
+  // The others are untouched, and say their cadence.
+  const hct = over.find(d => d.key === 'hematocrit')
+  assert.equal(hct.reason, undefined)
+  assert.equal(dueReason(hct), '42-day cadence while 50 or over')
+  assert.deepEqual(over.map(d => d.key), ['ferritin', 'hematocrit', 'ldl'])
+  // A flagged reading under an override runs the override's date, not the short clock: Hct 51.7
+  // would be 20 days overdue, and with a date months out it is not listed at all.
+  assert.deepEqual(markersDue(draws, [], TODAY, RETEST_RULES, undefined, { overrides: { hematocrit: { due: '2027-03-01', reason: 'x' } } }).map(d => d.key), ['ferritin'])
+  // A booking near the override's date covers it like any other.
+  assert.equal(markersDue(draws, [plan(1, '2026-11-25')], TODAY, RETEST_RULES, undefined, { overrides: { ldl: { due: '2026-11-20', reason: 'x' } } }).find(d => d.key === 'ldl').planned.id, 1)
+  // …unless it is booked before the override's draw can be drawn: that is some other draw.
+  const windowed = { overrides: { ldl: { due: '2026-11-20', from: '2026-11-15', reason: 'x' } } }
+  assert.equal(markersDue(draws, [plan(1, '2026-11-12')], TODAY, RETEST_RULES, undefined, windowed).find(d => d.key === 'ldl').planned, null)
+  assert.equal(markersDue(draws, [plan(1, '2026-11-12'), plan(2, '2026-11-15')], TODAY, RETEST_RULES, undefined, windowed).find(d => d.key === 'ldl').planned.id, 2)
+  // An override for a marker never drawn lists nothing: no reading, no clock.
+  assert.ok(!markersDue(draws, [], TODAY, RETEST_RULES, undefined, { overrides: { hba1c: { due: '2026-11-20', reason: 'x' } } }).some(d => d.key === 'hba1c'))
+
+  // Not tracked: never due, whatever its reading — and the rest as before.
+  assert.deepEqual(markersDue(draws, [], TODAY, RETEST_RULES, undefined, { untracked: new Set(['ferritin']) }).map(d => d.key), ['hematocrit'])
+  assert.deepEqual(markersDue(draws, [], TODAY, RETEST_RULES, undefined, { untracked: new Set(['ferritin', 'hematocrit']) }), [])
+  assert.deepEqual(markersDue(draws, [], TODAY, RETEST_RULES, undefined, { untracked: new Set() }).map(d => d.key), ['ferritin', 'hematocrit'])
+  // Untracked beats an override.
+  assert.deepEqual(markersDue(draws, [], TODAY, RETEST_RULES, undefined, { untracked: new Set(['ldl']), overrides: { ldl: { due: '2026-11-20', reason: 'x' } } }).map(d => d.key), ['ferritin', 'hematocrit'])
+})
+
+test('the untracked list is stored as marker keys in rule order, and anything else in it is ignored', () => {
+  assert.deepEqual([...parseUntracked('vitamin_d,igf1')].sort(), ['igf1', 'vitamin_d'])
+  assert.deepEqual([...parseUntracked(' igf1 , nonsense,,constructor')], ['igf1'])
+  assert.equal(parseUntracked(null).size, 0)
+  assert.equal(parseUntracked('').size, 0)
+  // Rule order whatever order they were switched off in; unknown keys dropped; none is ''.
+  assert.equal(formatUntracked(['vitamin_d', 'igf1']), 'igf1,vitamin_d')
+  assert.equal(formatUntracked(new Set(['estradiol_sensitive', 'bogus', 'estradiol'])), 'estradiol,estradiol_sensitive')
+  assert.equal(formatUntracked([]), '')
+  assert.deepEqual([...parseUntracked(formatUntracked(['psa', 'hdl']))], ['psa', 'hdl'])
 })
