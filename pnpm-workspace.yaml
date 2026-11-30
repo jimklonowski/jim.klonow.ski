@@ -18,6 +18,15 @@ allowBuilds:
 catalog:
   vue: &vue 3.5.46
 
+minimumReleaseAgeExclude:
+  - '@nuxt/kit@4.7.1'
+  - '@nuxt/nitro-server@4.7.1'
+  - '@nuxt/nitro-v3-server@4.7.1'
+  - '@nuxt/schema@4.7.1'
+  - '@nuxt/vite-builder@4.7.1'
+  - '@nuxt/vite-server@4.7.1'
+  - nuxt@4.7.1
+
 overrides:
   # Nuxt UI declares its ~20 @tiptap/* peers as required, so pnpm auto-installs them (this app
   # never renders an editor). They were pinned at 3.26.1 when first added, but extension-list is
@@ -28,13 +37,13 @@ overrides:
   # tree's version is the one-line fix; dedupe/update can't reach auto-installed peers.
   '@tiptap/extension-list': 3.26.1
   tslib: 2.8.1
-  vue: *vue
-  '@vue/shared': *vue
-  '@vue/reactivity': *vue
-  '@vue/runtime-core': *vue
-  '@vue/runtime-dom': *vue
-  '@vue/server-renderer': *vue
-  '@vue/compiler-core': *vue
-  '@vue/compiler-dom': *vue
-  '@vue/compiler-sfc': *vue
-  '@vue/compiler-ssr': *vue
+  vue: 3.5.46
+  '@vue/shared': 3.5.46
+  '@vue/reactivity': 3.5.46
+  '@vue/runtime-core': 3.5.46
+  '@vue/runtime-dom': 3.5.46
+  '@vue/server-renderer': 3.5.46
+  '@vue/compiler-core': 3.5.46
+  '@vue/compiler-dom': 3.5.46
+  '@vue/compiler-sfc': 3.5.46
+  '@vue/compiler-ssr': 3.5.46
