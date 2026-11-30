@@ -1,6 +1,5 @@
 import { mergeRules } from '#shared/utils/cycles'
 import { eventContext } from '#shared/utils/protocolEvents'
-import { PROTOCOL_EVENTS } from '../data/protocolEvents'
 import { localToday } from '#shared/utils/time'
 import { digestPeriod } from '#shared/utils/digestGaps'
 import { dailyDigestFacts, digestTrends, weeklyDigestFacts } from './digestFacts'
@@ -93,7 +92,9 @@ export async function generateDigest(
   // constants until seeded) with any planned cycle merged in — and the home-timezone "today", so
   // the schedule check knows whether the period is still under way (a same-day regenerate from
   // the dashboard) or closed (the crons run for yesterday).
-  const [cycles, protocol] = await Promise.all([loadCycles(db), loadProtocol(db)])
+  // …and the owner's dated notes and goal statements (migration 0026), which the prompt reads as
+  // of the period's end.
+  const [cycles, protocol, datedEvents, goalStatements] = await Promise.all([loadCycles(db), loadProtocol(db), loadProtocolEvents(db), loadProtocolGoals(db)])
   const rules = mergeRules(protocol.rules, cycles)
   const today = localToday()
 
@@ -140,10 +141,10 @@ export async function generateDigest(
     // the compound or marker is in play.
     pgxContext(db)
   ])
-  const regimen = [supplements, cyclesCtx, protocolChange, accutane, phlebotomies, goals, pgx, vaccines, plannedDraws, eventContext(end, PROTOCOL_EVENTS)].filter(Boolean).join('\n\n')
+  const regimen = [supplements, cyclesCtx, protocolChange, accutane, phlebotomies, goals, pgx, vaccines, plannedDraws, eventContext(end, datedEvents)].filter(Boolean).join('\n\n')
 
   const facts = built.lines.join('\n')
-  const prompt = kind === 'weekly' ? weeklyDigestPrompt(start, end, facts, regimen, protocol) : dailyDigestPrompt(end, facts, regimen, protocol)
+  const prompt = kind === 'weekly' ? weeklyDigestPrompt(start, end, facts, regimen, protocol, goalStatements) : dailyDigestPrompt(end, facts, regimen, protocol, goalStatements)
   const summary = await callClaude(prompt)
   await storeDigest(db, kind, start, end, summary, built.stats, prompt)
 

@@ -156,6 +156,7 @@ const manageItems = computed(() => {
     items.unshift(
       { label: 'sharing · invite links', suffix: 'share with friends + doctor', onSelect: () => go('/tools/sharing') },
       { label: 'import', suffix: 'apple health export.xml', onSelect: () => go('/tools/import') },
+      { label: 'context · what the summaries are told', suffix: 'dated notes · travel · goal · reading notes', onSelect: () => go('/tools/context') },
       { label: 'data · export + history', suffix: 'download, undo a delete', onSelect: () => go('/tools/data') }
     )
   }

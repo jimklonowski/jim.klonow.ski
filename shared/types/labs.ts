@@ -16,7 +16,7 @@ export interface LabsEntry {
   markers: Record<string, number | null>
   qualitative: QualitativeResult[]
   /**
-   * The owner's assay notes for this draw, keyed by marker (server/data/markerCaveats.ts) —
+   * The owner's assay notes for this draw, keyed by marker (the reading_notes table) —
    * attached by the list endpoint for the signed-in roles, absent on a clean draw and in the
    * demo sandbox. shared/utils/labNotes.ts reads it (readingNoteOn, isCensored).
    */

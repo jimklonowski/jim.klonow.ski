@@ -6,6 +6,7 @@ import { caffeineDayFact, intakeTargetsFor, proteinTargetDayFact, proteinTargetW
 import { dailyDigestPrompt, readerContext, weeklyDigestPrompt } from '../server/utils/digestPrompts.ts'
 import { labsSummaryPrompt } from '../server/utils/summaryPrompts.ts'
 import { AS_NEEDED, RULES, STANDING } from './_fixtures/protocol.mjs'
+import { GOALS } from './_fixtures/context.mjs'
 
 const SCANS = [
   { date: '2031-01-10', total: { lean_mass_lbs: 140 } },
@@ -58,7 +59,7 @@ test('the prompts read the lines the fact sheet emits, and the reader paragraph 
   const protocol = { rules: RULES, standing: STANDING, asNeeded: AS_NEEDED, supplements: [] }
   const set = intakeTargetsFor({ water_goal_oz: '100', protein_target_g: '180' }, [], '2026-11-19')
   const facts = [waterGoalDayFact(set, 84), proteinTargetDayFact(set.protein, 150, true)].join('\n')
-  for (const prompt of [dailyDigestPrompt('2026-11-19', facts, '', protocol), weeklyDigestPrompt('2026-11-08', '2026-11-14', facts, '', protocol)]) {
+  for (const prompt of [dailyDigestPrompt('2026-11-19', facts, '', protocol, GOALS), weeklyDigestPrompt('2026-11-08', '2026-11-14', facts, '', protocol, GOALS)]) {
     for (const name of ['Water goal', 'Protein target']) {
       assert.ok(prompt.includes(`"${name}" line`), `the ground rules point at the ${name} line`)
       assert.ok(facts.split('\n').some(l => l.startsWith(`${name}: `)), `and the sheet has a line that starts "${name}: "`)
@@ -67,7 +68,7 @@ test('the prompts read the lines the fact sheet emits, and the reader paragraph 
     assert.ok(!/otherwise about 100 oz/.test(prompt), 'no fallback goal for the model to assume')
   }
   // The framing paragraph alone: everything before the generated schedule.
-  const framing = readerContext('2026-11-19', protocol).split('Intended dosing schedule')[0]
+  const framing = readerContext('2026-11-19', protocol, GOALS).split('Intended dosing schedule')[0]
   assert.ok(framing.length > 400, 'the paragraph is there')
   // The only digits allowed are in two peptide names.
   const unnamed = framing.replace(/BPC-157|TB-500/g, '')
@@ -77,15 +78,17 @@ test('the prompts read the lines the fact sheet emits, and the reader paragraph 
   }
   // The labs summary opens with the same kind of paragraph, and had the same three claims in it.
   const blank = { protocolBlock: '', supplementBlock: '', cycleBlock: '', vaccineBlock: '', eventBlock: '', plannedBlock: '', phlebotomyBlock: '', goalsBlock: '', accutaneBlock: '', calcsBlock: '', pgxBlock: '', qualitativeBlock: '' }
-  const labs = labsSummaryPrompt({ ...blank, date: '2026-11-19', fasting: true, protocol, draws: [{ date: '2026-11-19', fasting: true }], markerLines: ['LDL [mg/dL]: NEW 2026-11-19: 90'], readingNotes: [] })
+  const labs = labsSummaryPrompt({ ...blank, date: '2026-11-19', fasting: true, protocol, goals: GOALS, draws: [{ date: '2026-11-19', fasting: true }], markerLines: ['LDL [mg/dL]: NEW 2026-11-19: 90'], readingNotes: [] })
   const labsOpening = labs.split('Intended dosing schedule')[0]
   assert.ok(labsOpening.length > 400 && !/\d/.test(labsOpening), `the labs opening has no figure: ${labsOpening.match(/[^.]*\d[^.]*/)?.[0] ?? ''}`)
   for (const stale of [/Primobolan|Anavar|Anastrozole/i, /not currently taking/i, /has been climbing/i, /may read over/i]) {
     assert.ok(!stale.test(labsOpening), `no perishable claim in the labs opening (${stale})`)
   }
-  assert.match(readerContext('2026-11-19', protocol), /Intended dosing schedule/, 'the schedule still follows it')
-  assert.match(readerContext('2026-11-19', protocol), /Current goals \(stated 2026-10-23\)/, 'and the dated goals')
-  assert.doesNotMatch(readerContext('2026-10-01', protocol), /Current goals/, 'a prompt for a day before the goals were stated has none')
+  assert.match(readerContext('2026-11-19', protocol, GOALS), /Intended dosing schedule/, 'the schedule still follows it')
+  assert.match(readerContext('2026-11-19', protocol, GOALS), /Current goals \(stated 2026-10-23\)/, 'and the dated goals')
+  assert.doesNotMatch(readerContext('2026-10-01', protocol, GOALS), /Current goals/, 'a prompt for a day before the goals were stated has none')
+  assert.doesNotMatch(readerContext('2026-11-19', protocol, []), /Current goals/, 'and with no goal on file, none is invented')
+  assert.match(labs, /Current goals \(stated 2026-10-23\)/, 'the labs summary reads the goal it is handed')
 })
 
 // Audit #44 item 34: the sodium line called half a day complete, and the caffeine line could

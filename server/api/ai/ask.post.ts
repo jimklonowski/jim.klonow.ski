@@ -50,7 +50,7 @@ export default defineEventHandler(async (event) => {
     if (!exists) throw createError({ statusCode: 404, message: 'That conversation no longer exists — start a new one' })
   }
 
-  const context = await buildAskContext(db, today, protocol)
+  const [context, goalStatements] = await Promise.all([buildAskContext(db, today, protocol), loadProtocolGoals(db)])
 
   const startedAt = Date.now()
   const stream = createAnthropic({ timeout: 120_000 }).messages.stream({
@@ -65,7 +65,7 @@ export default defineEventHandler(async (event) => {
     // sheet at ~10% of input price instead of re-paying for it (5-minute TTL, refreshed by each
     // hit — a question more than five minutes after the last answer re-warms it at 1.25×).
     // Usage is logged below; cache_read should be non-zero from the second turn on.
-    system: [{ type: 'text', text: `${askSystemPrompt(today, protocol)}\n\n--- FACT SHEET ---\n${context}`, cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: `${askSystemPrompt(today, protocol, goalStatements)}\n\n--- FACT SHEET ---\n${context}`, cache_control: { type: 'ephemeral' } }],
     messages
   })
 

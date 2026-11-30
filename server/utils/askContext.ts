@@ -15,10 +15,8 @@ import { mean } from '#shared/utils/stats'
 import { computeTrends, formatTrendLines } from '#shared/utils/trends'
 import { eventContext } from '#shared/utils/protocolEvents'
 import { describeTrend, weighInsOf, weightTrend } from '#shared/utils/weightTrend'
-import { LAB_FACT_LEGEND, labFactLines, type FactDraw } from '#shared/utils/labNotes'
+import { LAB_FACT_LEGEND, labFactLines, readingNotesOn, type FactDraw } from '#shared/utils/labNotes'
 import type { Readings } from '#shared/utils/labReadings'
-import { readingNotesOn } from '../data/markerCaveats'
-import { PROTOCOL_EVENTS } from '../data/protocolEvents'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 
 const avg = mean
@@ -91,16 +89,17 @@ function mealsText(e: JournalRow, estimates: EstimateIndex): string | null {
  * marked readings (shared/utils/labNotes.ts labFactLines; audit #44 item 32).
  */
 async function labBlock(db: D1Database): Promise<string> {
-  const { results } = await db.prepare(
-    'SELECT date, fasting, markers, readings FROM labs_entries ORDER BY date ASC'
-  ).all()
+  const [{ results }, notesOnFile] = await Promise.all([
+    db.prepare('SELECT date, fasting, markers, readings FROM labs_entries ORDER BY date ASC').all(),
+    loadReadingNotes(db)
+  ])
   const draws: FactDraw[] = (results ?? []).map(r => ({
     date: r.date as string,
     fasting: !!r.fasting,
     markers: JSON.parse((r.markers as string) || '{}') as Record<string, number | null>,
     readings: JSON.parse((r.readings as string) || '{}') as Readings,
     // The hand notes for this date (a censored ceiling, a different assay), as /api/labs/list attaches them.
-    notes: readingNotesOn(r.date as string)
+    notes: readingNotesOn(notesOnFile, r.date as string)
   }))
   const { lines, notes } = labFactLines(draws)
   return [
@@ -274,7 +273,7 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
   // The planned cycles are read once and shared: five of the builders below want them, and each
   // used to read the table for itself (audit #44 item 51).
   const cycles = loadCycles(db)
-  const [journal, labs, dexa, vials, healthRes, workoutsRes, supplements, cyclesCtx, vaccines, profile, plannedDraws, phlebotomies, estimates, goals, accutane, protocolChange, pgx] = await Promise.all([
+  const [journal, labs, dexa, vials, healthRes, workoutsRes, supplements, cyclesCtx, vaccines, profile, plannedDraws, phlebotomies, estimates, goals, accutane, protocolChange, pgx, datedEvents] = await Promise.all([
     journalRows(db),
     labBlock(db),
     dexaLines(db),
@@ -302,7 +301,9 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
     // answered from these numbers, not re-derived from the log.
     cycles.then(list => protocolChangeContext(db, today, mergeRules(protocol.rules, list))),
     // The hand-entered drug-gene notes (item 78): "will tamoxifen work for me?" has its answer here.
-    pgxContext(db)
+    pgxContext(db),
+    // The owner's dated notes (migration 0026): a travel weekend, a draw-day deviation.
+    loadProtocolEvents(db)
   ])
   const health = (healthRes.results ?? []) as Array<Record<string, unknown>>
   const workouts = mergeWorkouts((workoutsRes.results ?? []).map(parseWorkoutRow)) as unknown as Array<Record<string, unknown>>
@@ -337,7 +338,7 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
     goals,
     pgx,
     vaccines,
-    eventContext(today, PROTOCOL_EVENTS),
+    eventContext(today, datedEvents),
     plannedDraws,
     phlebotomies,
     labs,

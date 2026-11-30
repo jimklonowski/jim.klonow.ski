@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fmtDay, protocolSchedule as renderSchedule, scheduleContext } from '../shared/utils/protocolProse.ts'
 import { eventContext as eventContextOf, goalContext as goalContextOf } from '../shared/utils/protocolEvents.ts'
-import { PROTOCOL_EVENTS, PROTOCOL_GOALS } from '../server/data/protocolEvents.ts'
+import { EVENTS as PROTOCOL_EVENTS, GOALS as PROTOCOL_GOALS } from './_fixtures/context.mjs'
 import { cadenceOf, doseLabelOn } from '../shared/utils/protocolRules.ts'
 import { COMPOUND_INFO } from '../app/data/compoundInfo.ts'
 import { AS_NEEDED, RULES, STANDING } from './_fixtures/protocol.mjs'
@@ -104,10 +104,10 @@ test('the daily schedule check names due, logged, missed, and not-due compounds'
 
 test('dated notes appear from their first day through their relevance window only', () => {
   assert.equal(eventContext('2026-09-04'), '')
-  assert.match(eventContext('2026-09-06'), /Labor Day weekend travel/)
+  assert.match(eventContext('2026-09-06'), /Long-weekend travel/)
   // Travel ended 09-07 with the default 21-day window.
-  assert.match(eventContext('2026-09-28'), /Labor Day/)
-  assert.doesNotMatch(eventContext('2026-09-29'), /Labor Day/)
+  assert.match(eventContext('2026-09-28'), /Long-weekend/)
+  assert.doesNotMatch(eventContext('2026-09-29'), /Long-weekend/)
   // The draw-day note is only news for 3 days.
   assert.doesNotMatch(eventContext('2026-09-13'), /Bloodwork was drawn 2026-09-09/)
   // The iron protocol runs through 09-27 and stays 30 days, so the 10-17 draw still sees it.
@@ -118,7 +118,7 @@ test('the goal in force is the latest stated by the as-of date, and none before 
   assert.equal(goalContext('2026-10-17'), '', 'the Oct 17 draw predates the first written goal')
   const now = goalContext('2026-10-27')
   assert.match(now, /^Current goals \(stated 2026-10-23\)/)
-  assert.match(now, /hCG was cut to 250 IU twice a week from 2026-10-24/)
+  assert.match(now, /Bring estradiol down a little/)
   assert.match(now, /hematocrit is seen falling/)
   // A later statement replaces the earlier one outright.
   const two = [...PROTOCOL_GOALS, { from: '2027-01-05', note: 'Hold everything steady.' }]

@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { markerGoalsContext } from '../server/utils/goalContext.ts'
+import { READING_NOTE_ROWS } from './_fixtures/context.mjs'
 
 const primo = { id: 7, name: 'Primo spring', start_date: '2027-04-05', start_precision: 'day', planned_weeks: 16, planned_days: null, actual_end: null, goal: null, notes: null, compounds: '[]' }
 const goals = [
@@ -23,7 +24,7 @@ function fakeDb({ goals = [], cycles = [], labs = [], phlebotomies = [] }) {
     prepare: (sql) => {
       const stmt = {
         bind: () => stmt,
-        all: async () => ({ results: /FROM marker_goals/.test(sql) ? goals : /FROM cycles/.test(sql) ? cycles : /FROM labs_entries/.test(sql) ? labs : /FROM phlebotomies/.test(sql) ? phlebotomies : [] })
+        all: async () => ({ results: /FROM marker_goals/.test(sql) ? goals : /FROM cycles/.test(sql) ? cycles : /FROM labs_entries/.test(sql) ? labs : /FROM phlebotomies/.test(sql) ? phlebotomies : /FROM reading_notes/.test(sql) ? READING_NOTE_ROWS : [] })
       }
       return stmt
     }
@@ -72,7 +73,8 @@ test('a goal on a derived marker is judged from the draw\'s own inputs, by the p
   const fed = await markerGoalsContext(fakeDb({ goals: derived, labs: [{ ...fasting[0], fasting: 0 }] }), '2026-10-20', protocol)
   assert.match(fed, /- HOMA-IR under 1\.5[^:\n]*: INSUFFICIENT/)
   assert.match(fed, /- Trig\/HDL Ratio under 2[^:\n]*: NOT MET — 2\.5/)
-  // Sep 9's total T is the censored ceiling (READING_NOTES): no free T % is built on a bound.
+  // Sep 9's total T carries a hand note marking it censored (a reading_notes row; the fixture's):
+  // no free T % is built on a bound.
   const sep = [{ date: '2026-09-09', fasting: 1, markers: JSON.stringify({ testosterone_total: 1500, testosterone_free: 300 }), qualitative: null }]
   const bound = await markerGoalsContext(fakeDb({ goals: derived, labs: sep }), '2026-09-10', protocol)
   assert.match(bound, /- Free T %[^:\n]*: INSUFFICIENT/)

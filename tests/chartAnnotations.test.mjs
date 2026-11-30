@@ -1,10 +1,10 @@
 // Protocol notes on the trend charts (shared/utils/chartAnnotations.ts): what gets collected
-// from the real rules/events, and how it snaps onto a chart's sparse category axis.
+// from the rules and the dated events, and how it snaps onto a chart's sparse category axis.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { annotationsAt, cycleAnnotations, eventAnnotations, placeAnnotations, ruleAnnotations } from '../shared/utils/chartAnnotations.ts'
 import { eventBands } from '../shared/utils/protocolEvents.ts'
-import { PROTOCOL_EVENTS } from '../server/data/protocolEvents.ts'
+import { EVENTS as PROTOCOL_EVENTS } from './_fixtures/context.mjs'
 import { RULES } from './_fixtures/protocol.mjs'
 
 test('dose steps become short "from→to" lines, plus a start per rule and a stop for ended ones', () => {
@@ -22,7 +22,7 @@ test('dose steps become short "from→to" lines, plus a start per rule and a sto
 
 test('only labelled events become bands; the rest stay prompt-only', () => {
   const bands = eventAnnotations(PROTOCOL_EVENTS)
-  assert.deepEqual(bands, [{ kind: 'event', from: '2026-09-05', to: '2026-09-07', text: 'Labor Day travel' }])
+  assert.deepEqual(bands, [{ kind: 'event', from: '2026-09-05', to: '2026-09-07', text: 'Long-weekend travel' }])
   // The client is sent the bands alone (audit #43 item 48), and they annotate the same.
   assert.deepEqual(eventAnnotations(eventBands(PROTOCOL_EVENTS)), bands)
 })
@@ -46,7 +46,7 @@ test('a band covers its first and last points inside the span, clipped to the da
     { kind: 'event', from: '2026-09-10', to: '2026-09-12', text: 'no point inside' }
   ], dates)
   assert.deepEqual(placed.map(p => [p.text, p.at, p.end]), [
-    ['Labor Day travel', '2026-09-06', '2026-09-06'],
+    ['Long-weekend travel', '2026-09-06', '2026-09-06'],
     ['Vorck', '2026-09-20', '2026-09-26']
   ])
 })

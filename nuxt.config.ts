@@ -167,13 +167,15 @@ export default defineNuxtConfig({
     }
   },
 
+  // The dev server's hostname and TLS files come from the environment (.env, see .env.example):
+  // which machine this runs on, and under what name, is not this public file's to say (audit
+  // #44 item 58). With none set, `pnpm dev` is plain http on localhost.
   devServer: {
-    host: 'local.emkay.com',
+    ...(process.env.DEV_HOST ? { host: process.env.DEV_HOST } : {}),
     port: 3000,
-    https: {
-      cert: 'certs/local.emkay.com.pem',
-      key: 'certs/local.emkay.com-key.pem'
-    }
+    ...(process.env.DEV_TLS_CERT && process.env.DEV_TLS_KEY
+      ? { https: { cert: process.env.DEV_TLS_CERT, key: process.env.DEV_TLS_KEY } }
+      : {})
   },
 
   experimental: {

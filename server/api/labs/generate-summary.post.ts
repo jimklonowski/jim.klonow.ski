@@ -2,8 +2,7 @@ import { PSA_HISTORY_SQL, clinicalCalcs, fiveAriOn } from '#shared/utils/clinica
 import { readingOn, readingProvenanceText, readingValueText, usualLab, type Readings } from '#shared/utils/labReadings'
 import { zSummaryGenerate } from '#shared/utils/schemas'
 import { BIOMARKERS } from '../../../app/data/biomarkers'
-import { readingNoteFor } from '../../data/markerCaveats'
-import { PROTOCOL_EVENTS } from '../../data/protocolEvents'
+import { readingNoteFor } from '#shared/utils/labNotes'
 import { eventContext } from '#shared/utils/protocolEvents'
 
 interface LabsRow {
@@ -67,10 +66,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'Entry has no numeric markers to summarize' })
   }
 
-  // A reading with its own note (READING_NOTES: a censored ceiling, a different assay) gets a
+  // A reading with its own note (reading_notes: a censored ceiling, a different assay) gets a
   // dagger in its history line and the note printed below the history. Without this the model
-  // read the Sep 9 immunoassay "1500" as a measurement and computed a change against it, and
-  // trended an immunoassay estradiol against an ultrasensitive one.
+  // read a value censored at an assay's ceiling as a measurement and computed a change against
+  // it, and trended one assay's readings against another's.
+  const notesOnFile = await loadReadingNotes(db)
   const readingNotes: string[] = []
   const markerLines = keys.map((key) => {
     const meta = BIOMARKERS[key]
@@ -85,7 +85,7 @@ export default defineEventHandler(async (event) => {
       .filter(d => d.markers[key] != null)
       .map((d) => {
         const prov = readingOn(d, key)
-        const note = readingNoteFor(key, d.date)
+        const note = readingNoteFor(notesOnFile, key, d.date)
         if (note) readingNotes.push(`† ${label} on ${d.date}${note.censored ? ' (censored at the instrument limit)' : ''}: ${note.note}`)
         // A printed bound with no hand note explains itself from the provenance.
         else if (prov?.qualifier) readingNotes.push(`† ${label} on ${d.date} (censored at the instrument limit): the report printed it as ${readingValueText(d.markers[key]!, prov)} — ${readingProvenanceText(prov)}.`)
@@ -110,7 +110,7 @@ export default defineEventHandler(async (event) => {
   const protocolLoad = Promise.resolve(protocolFor(event))
   const [
     protocolLines, supplementBlock, cycleBlock, vaccineBlock, plannedBlock, phlebotomyBlock,
-    protocol, birthRow, psaHistory, pgxBlock, goalsBlock, accutaneBlock
+    protocol, birthRow, psaHistory, pgxBlock, goalsBlock, accutaneBlock, datedEvents, goalStatements
   ] = await Promise.all([
     protocolContext(db, date),
     supplementContext(db, date),
@@ -139,10 +139,14 @@ export default defineEventHandler(async (event) => {
     // summary reads the gating markers in, computed here so the model reports it, not re-judges it.
     protocolLoad.then(schedule => markerGoalsContext(db, date, schedule, cycles)),
     // The isotretinoin course as of this draw (item 97): cumulative mg, mg/kg, the lipid window.
-    accutaneContext(db, date, cycles)
+    accutaneContext(db, date, cycles),
+    // The owner's dated notes and goal statements (migration 0026): the prompt reads the ones in
+    // force on the draw date.
+    loadProtocolEvents(db),
+    loadProtocolGoals(db)
   ])
   const protocolBlock = protocolLines.length ? `\n${protocolLines.join('\n')}\n` : ''
-  const eventBlock = eventContext(date, PROTOCOL_EVENTS)
+  const eventBlock = eventContext(date, datedEvents)
   // The clinical calculators as of this draw (item 77): the model reports the figures the page
   // shows — PSA doubled on a 5-ARI, FIB-4, the cystatin C eGFR — instead of deriving its own.
   const spans = [...protocol.rules, ...protocol.standing]
@@ -156,7 +160,7 @@ export default defineEventHandler(async (event) => {
 
   // The wording lives in server/utils/summaryPrompts.ts beside the digest's and the DEXA's.
   const prompt = labsSummaryPrompt({
-    date, fasting: target.fasting, protocol, draws, protocolBlock, supplementBlock, cycleBlock, vaccineBlock, eventBlock, plannedBlock, phlebotomyBlock, goalsBlock, accutaneBlock, calcsBlock, pgxBlock, markerLines, readingNotes, qualitativeBlock
+    date, fasting: target.fasting, protocol, goals: goalStatements, draws, protocolBlock, supplementBlock, cycleBlock, vaccineBlock, eventBlock, plannedBlock, phlebotomyBlock, goalsBlock, accutaneBlock, calcsBlock, pgxBlock, markerLines, readingNotes, qualitativeBlock
   })
 
   const startedAt = Date.now()

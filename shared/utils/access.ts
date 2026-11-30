@@ -18,6 +18,9 @@ const DEMO_BLOCKED_PAGES = [
   /^\/tools\/sharing$/,
   // Export and change history read the real database, whatever the session.
   /^\/tools\/data$/,
+  // The owner's hand-written context for the prompts (migration 0026): personal prose, and
+  // nobody else's to read or write.
+  /^\/tools\/context$/,
   /^\/ask$/
 ]
 

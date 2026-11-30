@@ -1,5 +1,4 @@
-import { goalContext } from '#shared/utils/protocolEvents'
-import { PROTOCOL_GOALS } from '../data/protocolEvents'
+import { goalContext, type ProtocolGoal } from '#shared/utils/protocolEvents'
 import { protocolSchedule } from '#shared/utils/protocolProse'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 
@@ -11,6 +10,8 @@ import type { ProtocolData } from '#shared/utils/protocolStore'
 // before then carry the older hash and read as written under the older wording — correct.
 
 export interface LabsSummaryInputs {
+  /** The owner's goal statements (protocol_goals); the prompt reads the one in force on `date`. */
+  goals: ProtocolGoal[]
   date: string
   fasting: boolean
   /** The request's standing schedule (protocolFor); rendered as of the draw date. */
@@ -36,14 +37,14 @@ export interface LabsSummaryInputs {
   pgxBlock: string
   /** One "Label [unit, ref]: date: value -> NEW date: value" line per marker; a daggered value (†) has a reading note. */
   markerLines: string[]
-  /** One "† Label on date: note" line per daggered reading (READING_NOTES), or []. */
+  /** One "† Label on date: note" line per daggered reading (reading_notes), or []. */
   readingNotes: string[]
   /** The qualitative results block, already framed, or ''. */
   qualitativeBlock: string
 }
 
 export function labsSummaryPrompt(i: LabsSummaryInputs): string {
-  const goals = goalContext(i.date, PROTOCOL_GOALS)
+  const goals = goalContext(i.date, i.goals)
   return `You are writing a trend summary for a personal bloodwork dashboard. The reader is the person whose labs these are — address them as "you". They track their own biomarkers closely and understand them well. They run a self-directed hormone protocol whose core is testosterone (TRT), HGH, and hCG, with ancillary peptides rotating around that core (the schedule below says what was running as of this draw). What they are deciding next — an anabolic being weighed, a run pencilled in — is in the goals and planned-cycle context below; the markers that gate such a decision (lipids, especially HDL; liver enzymes; hematocrit/hemoglobin; iron/ferritin; blood pressure proxies) deserve extra attention when present. Estradiol is a known, watched marker: when it is elevated, quantify the trend against prior draws and name the specific symptoms and risks worth monitoring at that level. Whether anything is being taken for it is for the schedule and the supplement lists below to say; if an aromatase inhibitor is listed there as on hand or as-needed, frame it as the discussion point for symptom-driven use — not something to start reflexively — and if none is listed, do not assume one is available.
 
 ${protocolSchedule(i.date, i.protocol.rules, i.protocol.standing, i.protocol.asNeeded)}
@@ -70,6 +71,8 @@ Be factual, specific, and concise, and keep the whole thing to roughly 500-600 w
 }
 
 export interface DexaSummaryInputs {
+  /** The owner's goal statements (protocol_goals); the prompt reads the one in force on `date`. */
+  goals: ProtocolGoal[]
   date: string
   /** The request's standing schedule (protocolFor); rendered as of the scan date. */
   protocol: ProtocolData
@@ -84,7 +87,7 @@ export interface DexaSummaryInputs {
 }
 
 export function dexaSummaryPrompt(i: DexaSummaryInputs): string {
-  const goals = goalContext(i.date, PROTOCOL_GOALS)
+  const goals = goalContext(i.date, i.goals)
   return `You are writing a body-composition summary for a personal health dashboard. The reader is the person who was scanned — address them as "you". They lift seriously, track their body closely and understand DEXA output. They run a self-directed hormone protocol whose core is testosterone (TRT), HGH and hCG, with ancillary peptides rotating around that core (the schedule below is what was running as of this scan), and they are in a lean-mass phase: adding muscle — arms and chest especially — while holding body fat in the fit range. Treat regional lean changes and left/right symmetry as training signals worth a sentence each.
 
 ${protocolSchedule(i.date, i.protocol.rules, i.protocol.standing, i.protocol.asNeeded)}

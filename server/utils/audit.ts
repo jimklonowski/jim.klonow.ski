@@ -39,6 +39,10 @@ export const AUDIT_KEYS = {
   meal_estimates: 'key',
   // The owner's own label figures for a drink (migration 0024).
   drink_labels: 'key',
+  // The hand-written context (migration 0026): dated events, goal statements, reading notes.
+  protocol_events: 'id',
+  protocol_goals: 'id',
+  reading_notes: 'id',
   // A saved /ask conversation (audit #43 item 44). Its turns are not a table of their own here:
   // the delete folds them into the thread's before-image as `messages`, and restoring the thread
   // re-inserts them (restoreAudit) — a conversation came back whole or not at all.

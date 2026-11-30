@@ -1,5 +1,5 @@
 import { ISOTRETINOIN, courseCaveatSpans } from '#shared/utils/accutane'
-import { caveatCompoundOn, isCensored } from '#shared/utils/labNotes'
+import { caveatCompoundOn, isCensored, readingNotesOn } from '#shared/utils/labNotes'
 import type { Readings } from '#shared/utils/labReadings'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 import type { GoalDraw, MarkerGoal } from '#shared/utils/markerGoals'
@@ -7,7 +7,9 @@ import { VERDICT_WORD, cycleGoalSummary, goalLine, goalVerdict, goalsForCycle } 
 import { cycleStatusOn, isTentative, mergeRules, type Cycle } from '#shared/utils/cycles'
 import { transitionalWindows } from '#shared/utils/hematocrit'
 import { BIOMARKERS, computeMarkers, isEchoOnly } from '../../app/data/biomarkers'
-import { MARKER_CAVEATS, readingNotesOn } from '../data/markerCaveats'
+import { MARKER_CAVEATS } from '../data/markerCaveats'
+// Explicit, like the rest here: tests/goalContext.test.mjs runs this file under plain node.
+import { loadReadingNotes } from './contextNotes'
 import { loadCycles } from './cycleContext'
 import { isMissingTable } from './db'
 import { loadPhlebotomies } from './phlebotomyContext'
@@ -45,13 +47,16 @@ export async function loadMarkerGoals(db: D1Database): Promise<MarkerGoal[]> {
  * draw, and nothing is derived from a reading that is a bound.
  */
 export async function loadBloodDraws(db: D1Database, asOf: string): Promise<GoalDraw[]> {
-  const { results } = await db.prepare('SELECT date, fasting, markers, qualitative, readings FROM labs_entries WHERE date <= ?1 ORDER BY date ASC').bind(asOf).all()
+  const [{ results }, notesOnFile] = await Promise.all([
+    db.prepare('SELECT date, fasting, markers, qualitative, readings FROM labs_entries WHERE date <= ?1 ORDER BY date ASC').bind(asOf).all(),
+    loadReadingNotes(db)
+  ])
   return ((results ?? []) as Array<{ date: string, fasting: number | null, markers: string | null, qualitative: string | null, readings: string | null }>)
     .map(r => ({ date: r.date, fasting: !!r.fasting, markers: JSON.parse(r.markers || '{}') as Record<string, number | null>, qualitative: JSON.parse(r.qualitative || '[]'), readings: JSON.parse(r.readings || '{}') as Readings }))
     .filter(r => !isEchoOnly(r))
     .map((r) => {
       // Notes and the printed qualifiers both censor (isCensored reads either).
-      const draw: GoalDraw = { date: r.date, markers: r.markers, notes: readingNotesOn(r.date) ?? null, readings: r.readings }
+      const draw: GoalDraw = { date: r.date, markers: r.markers, notes: readingNotesOn(notesOnFile, r.date) ?? null, readings: r.readings }
       return { ...draw, markers: computeMarkers(r.markers, r.fasting, key => isCensored(draw, key)) }
     })
 }

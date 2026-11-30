@@ -1,5 +1,4 @@
-import { goalContext } from '#shared/utils/protocolEvents'
-import { PROTOCOL_GOALS } from '../data/protocolEvents'
+import { goalContext, type ProtocolGoal } from '#shared/utils/protocolEvents'
 import { protocolSchedule } from '#shared/utils/protocolProse'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 
@@ -17,8 +16,9 @@ function fmtDateFull(d: string): string {
 // priorities and tone. (Also reused by the ask-the-data chat, so it answers with the same
 // priorities the digests are written with.) What is running and since when comes from the
 // generated schedule, as of `asOf`, and what the protocol is currently aiming at from the dated
-// goals (PROTOCOL_GOALS); this text is only the framing. `protocol` is the request's schedule
-// (protocolFor / loadProtocol, from the protocol tables).
+// goal statements (`goals`: the protocol_goals rows, loadProtocolGoals); this text is only the
+// framing. `protocol` is the request's schedule (protocolFor / loadProtocol, from the protocol
+// tables).
 //
 // Nothing here may state a FACT that can change: a reading, a compound taken or not taken, a
 // decision under way. It used to say "estradiol is running high (recently over 100 pg/mL)", "not
@@ -27,8 +27,8 @@ function fmtDateFull(d: string): string {
 // marker verdicts that carry the live versions and may by now say otherwise (audit #44 item 33).
 // The labs summary's opening (summaryPrompts.ts) had the same three and was cleared with it.
 // tests/intakeTargets.test.mjs keeps figures and those claims out of both.
-export function readerContext(asOf: string, protocol: ProtocolData): string {
-  const goals = goalContext(asOf, PROTOCOL_GOALS)
+export function readerContext(asOf: string, protocol: ProtocolData, goalStatements: ProtocolGoal[]): string {
+  const goals = goalContext(asOf, goalStatements)
   return `About the reader: an adult man running a self-directed hormone protocol alongside regular training. The core of the protocol is testosterone (TRT), HGH, and hCG — these are the compounds that matter when connecting protocol to outcomes, and they are ongoing. Ancillary peptides (BPC-157, TB-500, MOTS-C, NAD+, GHK-Cu, and the like) come and go around that core; treat their starts and stops as secondary context, not headlines — the schedule below says which are running. What he is deciding next (an anabolic he is weighing, a run he has pencilled in) is in the goals and planned-cycle context below, not here; anything bearing on such a decision — blood pressure, resting HR, recovery, and (when labs appear) lipids, hematocrit, and iron/ferritin — deserves attention. Estradiol is a marker he watches. Whether he takes anything for it is for the schedule and the supplement lists below to say (a compound listed as as-needed or as on hand is not being taken daily), and where it stands is for the goals and the marker verdicts — cite the reading they give, never one remembered from this paragraph. When the data hints at estrogen-related effects (water retention, blood-pressure drift, mood/sleep changes), connect that dot explicitly. His priorities: body recomposition (adding lean mass to arms/chest without adding fat), sleep and recovery quality, and keeping cardiovascular markers — blood pressure and resting HR — in a healthy range while on protocol. He tracks soda intake because he is trying to keep it low. He wants honest signal over encouragement: if something looks off or is trending the wrong way, say so directly.
 
 ${protocolSchedule(asOf, protocol.rules, protocol.standing, protocol.asNeeded)}${goals ? `\n\n${goals}` : ''}`
@@ -70,8 +70,8 @@ const STYLE_RULES = `Ground rules:
 - No greeting, no closing, no medical-advice disclaimers.`
 
 // `regimen` is the per-request context block (supplements, cycles, shots, dated notes).
-export function dailyDigestPrompt(date: string, facts: string, regimen: string, protocol: ProtocolData): string {
-  return `You are writing a short daily recap for a personal health dashboard. The reader is the person these metrics belong to. ${readerContext(date, protocol)}${regimen ? `\n\n${regimen}` : ''}
+export function dailyDigestPrompt(date: string, facts: string, regimen: string, protocol: ProtocolData, goalStatements: ProtocolGoal[]): string {
+  return `You are writing a short daily recap for a personal health dashboard. The reader is the person these metrics belong to. ${readerContext(date, protocol, goalStatements)}${regimen ? `\n\n${regimen}` : ''}
 
 ${TICKER_VOICE}
 
@@ -83,8 +83,8 @@ Write 2-4 sentences highlighting what stands out about the day — an active pla
 ${STYLE_RULES}`
 }
 
-export function weeklyDigestPrompt(start: string, end: string, facts: string, regimen: string, protocol: ProtocolData): string {
-  return `You are writing a weekly summary for a personal health dashboard. The reader is the person these metrics belong to. ${readerContext(end, protocol)}${regimen ? `\n\n${regimen}` : ''}
+export function weeklyDigestPrompt(start: string, end: string, facts: string, regimen: string, protocol: ProtocolData, goalStatements: ProtocolGoal[]): string {
+  return `You are writing a weekly summary for a personal health dashboard. The reader is the person these metrics belong to. ${readerContext(end, protocol, goalStatements)}${regimen ? `\n\n${regimen}` : ''}
 
 ${TICKER_VOICE}
 

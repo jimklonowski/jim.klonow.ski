@@ -1,7 +1,6 @@
 import { zSummaryGenerate } from '#shared/utils/schemas'
 import { diffDays, shiftDays } from '#shared/utils/dates'
 import { eventContext } from '#shared/utils/protocolEvents'
-import { PROTOCOL_EVENTS } from '../../data/protocolEvents'
 
 // The DEXA counterpart of /api/labs/generate-summary: narrates the newest scan against the ones
 // before it and stores the prose on the row with its provenance. The upload page calls it right
@@ -115,7 +114,7 @@ export default defineEventHandler(async (event) => {
   // The context reads are independent, so they are asked for together rather than one after
   // another (audit #44 item 51): each scan's daily context, the training between the scans, and
   // the schedule blocks.
-  const [dailies, trainingBlock, protocolLines, supplementBlock, cycleBlock, protocol] = await Promise.all([
+  const [dailies, trainingBlock, protocolLines, supplementBlock, cycleBlock, protocol, datedEvents, goalStatements] = await Promise.all([
     Promise.all(scans.map(row => dailyContext(db, row.date))),
     trainingContext(db, previous?.date ?? shiftDays(date, -BASELINE_TRAINING_DAYS), date),
     // Dosing curves explain blood levels, not tissue, so the timing lines stay out of this one.
@@ -124,7 +123,10 @@ export default defineEventHandler(async (event) => {
     cycleContext(db, date),
     // The standing schedule (the protocol tables, or the code constants until seeded); the prompt
     // renders it as of the scan date.
-    protocolFor(event)
+    protocolFor(event),
+    // The owner's dated notes and goal statements (migration 0026), read as of the scan date.
+    loadProtocolEvents(db),
+    loadProtocolGoals(db)
   ])
   const scanBlock: string[] = []
   scans.forEach((row, i) => {
@@ -133,10 +135,10 @@ export default defineEventHandler(async (event) => {
     if (daily) scanBlock.push(daily)
   })
   const protocolBlock = protocolLines.length ? `\n${protocolLines.join('\n')}\n` : ''
-  const eventBlock = eventContext(date, PROTOCOL_EVENTS)
+  const eventBlock = eventContext(date, datedEvents)
 
   // The wording lives in server/utils/summaryPrompts.ts beside the digest's and the labs'.
-  const prompt = dexaSummaryPrompt({ date, protocol, protocolBlock, supplementBlock, cycleBlock, eventBlock, scanBlock, trainingBlock })
+  const prompt = dexaSummaryPrompt({ date, protocol, goals: goalStatements, protocolBlock, supplementBlock, cycleBlock, eventBlock, scanBlock, trainingBlock })
 
   const startedAt = Date.now()
   let response

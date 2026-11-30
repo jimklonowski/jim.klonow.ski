@@ -5,9 +5,9 @@ import type { OverviewSummary } from '#shared/types/overview'
 import { MEASURED_MARKERS_SQL, currentReadings } from '#shared/utils/labsTimeline'
 import { hydrationOz, sodasOnly, type DrinkLike } from '#shared/utils/drinks'
 import { foldCurrent } from '#shared/utils/estradiol'
+import { isCensoredOn } from '#shared/utils/labNotes'
 import { isBoundReading, type Readings } from '#shared/utils/labReadings'
 import { computeMarkers, isEchoOnly } from '../../app/data/biomarkers'
-import { isCensoredOn } from '../data/markerCaveats'
 
 // One small response for the site shell. The status line, footer and ⌘K palette used to reach
 // these figures through useOverview(), which loads every journal, labs, health-metrics, DEXA and
@@ -28,6 +28,11 @@ export default defineEventHandler(async (event): Promise<OverviewSummary> => {
   const db = getDb(event)
   const today = localToday()
 
+  const demo = auth.role === 'demo'
+  // The hand notes that mark a reading as a bound (reading_notes, migration 0026). Beside the
+  // batch, not in it: a batch is one transaction, and a database that has not had the migration
+  // yet would fail every statement of it — this is the one read here that may find no table.
+  const readingNotesLoad = demo ? Promise.resolve({}) : loadReadingNotes(db)
   const [loggedRes, latestRes, rhrRes, todayRes, recentRes, compoundsRes, drawRes, sourcesRes, metricsRes, dexaRes, measuredRes] = await db.batch<Record<string, unknown>>([
     // The dates with something hand-entered — the streak walk and the logged-day count.
     db.prepare(`SELECT date FROM journal_entries WHERE ${LOGGED_DAY_SQL} ORDER BY date ASC`),
@@ -72,14 +77,14 @@ export default defineEventHandler(async (event): Promise<OverviewSummary> => {
   // Each marker's newest reading in the window (shared/utils/labsTimeline.ts) — a one-marker
   // add-on draw no longer stands for the whole picture in the status line's flags (audit #43
   // item 28). Derived markers per draw first, so an input never pairs across two draws; the
-  // owner's censored readings (server/data/markerCaveats.ts) are no input — a demo draw on the
-  // same date is a different draw.
-  const demo = auth.role === 'demo'
+  // owner's censored readings (reading_notes) are no input — a demo draw on the same date is a
+  // different draw.
+  const readingNotes = await readingNotesLoad
   // Estradiol is one reading here (foldCurrent): the status line counted the same sample's two
   // assays as two flags.
   const current = Object.fromEntries(foldCurrent(currentReadings(draws.map(d => ({
     date: d.date,
-    markers: computeMarkers(d.markers, d.fasting, k => (!demo && isCensoredOn(k, d.date)) || isBoundReading(d, k))
+    markers: computeMarkers(d.markers, d.fasting, k => isCensoredOn(readingNotes, k, d.date) || isBoundReading(d, k))
   })))))
 
   const todayDrinks = JSON.parse((todayRow?.sodas as string) || '[]') as DrinkLike[]

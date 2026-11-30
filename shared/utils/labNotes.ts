@@ -1,8 +1,9 @@
-// The owner's hand-written lab context as the client receives it (audit #43 item 48). The
-// prose itself — which draw was run on which assay, what a medication does to a marker, the
-// dated events — lives in server/data/markerCaveats.ts and server/data/protocolEvents.ts, where
-// no page can import it into a public chunk. The client gets three things, each only for the
-// signed-in roles and never for the demo sandbox:
+// The owner's hand-written lab context as the client receives it (audit #43 item 48). What a
+// medication does to a marker is general knowledge and lives in server/data/markerCaveats.ts.
+// What is personal — which draw was run on which assay, the dated events — is rows in the
+// database (reading_notes, protocol_events; migration 0026, audit #44 item 58), where no page
+// can import it into a public chunk and no commit can publish it. The client gets three things,
+// each only for the signed-in roles and never for the demo sandbox:
 //   - event bands {from, to, label} and the medication caveats, from GET /api/labs/notes;
 //   - each draw's own assay notes, riding on the draw itself (LabsEntry.notes, keyed by marker)
 //     from GET /api/labs/list — so every reader of a draw has its caveats in hand without a
@@ -72,6 +73,31 @@ export interface NotedDraw extends ProvenancedDraw {
 /** The note attached to this marker on the draw, or null. A missing draw has none. */
 export function readingNoteOn(draw: NotedDraw | null | undefined, key: string): ReadingNote | null {
   return draw?.notes?.[key] ?? null
+}
+
+/** Every reading note on file, keyed by marker — the reading_notes table as the server reads
+ * it (server/utils/contextNotes.ts loadReadingNotes). The three lookups below are over it. */
+export type ReadingNotes = Record<string, ReadingNote[]>
+
+/** The note attached to this marker on `date`, or null. */
+export function readingNoteFor(notes: ReadingNotes, key: string, date: string): ReadingNote | null {
+  return notes[key]?.find(n => n.date === date) ?? null
+}
+
+/** Every marker's note on the draw of `date`, keyed by marker — what rides on the draw in
+ * /api/labs/list; undefined when the draw has none, so a clean draw's JSON stays as it was. */
+export function readingNotesOn(notes: ReadingNotes, date: string): Record<string, ReadingNote> | undefined {
+  let out: Record<string, ReadingNote> | undefined
+  for (const [key, list] of Object.entries(notes)) {
+    const note = list.find(n => n.date === date)
+    if (note) (out ??= {})[key] = note
+  }
+  return out
+}
+
+/** A hand note marking this reading as a bound at the instrument's limit (see isCensored). */
+export function isCensoredOn(notes: ReadingNotes, key: string, date: string): boolean {
+  return readingNoteFor(notes, key, date)?.censored === true
 }
 
 /**

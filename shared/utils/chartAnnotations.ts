@@ -1,6 +1,6 @@
 // Protocol context drawn onto the time-series charts: when a dose changed, when a compound
 // started or stopped, and the spans of dated events and cycles. Built from the same sources the
-// AI prompts read (the protocol's rules and their dose steps, PROTOCOL_EVENTS) plus the user's
+// AI prompts read (the protocol's rules and their dose steps, the dated events) plus the user's
 // cycles, so "did BP move after the T cut?" is answerable at a glance instead of by remembering
 // the date.
 //

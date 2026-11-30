@@ -1,18 +1,28 @@
-// The owner's lab context as the client receives it (audit #43 item 48): the server data files
-// keep the prose, the client gets bands, caveats and each draw's notes, and the pure helpers
+// The owner's lab context as the client receives it (audit #43 item 48): the server keeps the
+// prose (rows in the database since audit #44 item 58 — the notes here are a made-up fixture),
+// the client gets bands, caveats and each draw's notes, and the pure helpers
 // (shared/utils/labNotes.ts) read those shapes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LAB_FACT_LEGEND, boundKind, boundPhrase, boundValueText, caveatCompoundOn, isCensored, labFactLines, readingNoteOn } from '../shared/utils/labNotes.ts'
+import {
+  LAB_FACT_LEGEND, boundKind, boundPhrase, boundValueText, caveatCompoundOn, isCensored, labFactLines, readingNoteOn,
+  isCensoredOn as censoredIn, readingNoteFor as noteIn, readingNotesOn as notesIn
+} from '../shared/utils/labNotes.ts'
 import { eventBands } from '../shared/utils/protocolEvents.ts'
-import { PROTOCOL_EVENTS } from '../server/data/protocolEvents.ts'
-import { MARKER_CAVEATS, READING_NOTES, isCensoredOn, readingNoteFor, readingNotesOn } from '../server/data/markerCaveats.ts'
+import { indexReadingNotes } from '../shared/utils/contextNotes.ts'
+import { MARKER_CAVEATS } from '../server/data/markerCaveats.ts'
+import { EVENTS as PROTOCOL_EVENTS, READING_NOTES, READING_NOTE_ROWS } from './_fixtures/context.mjs'
+
+// The lookups over the notes on file, as the server calls them with what it loaded.
+const readingNotesOn = date => notesIn(READING_NOTES, date)
+const readingNoteFor = (key, date) => noteIn(READING_NOTES, key, date)
+const isCensoredOn = (key, date) => censoredIn(READING_NOTES, key, date)
 
 test('a band is from, to and label — never the note', () => {
   const bands = eventBands(PROTOCOL_EVENTS)
-  assert.deepEqual(bands, [{ from: '2026-09-05', to: '2026-09-07', label: 'Labor Day travel' }])
+  assert.deepEqual(bands, [{ from: '2026-09-05', to: '2026-09-07', label: 'Long-weekend travel' }])
   for (const b of bands) assert.deepEqual(Object.keys(b).sort(), ['from', 'label', 'to'])
-  assert.doesNotMatch(JSON.stringify(bands), /HGH|hCG|testosterone/, 'nothing of the prose leaks into the bands')
+  assert.doesNotMatch(JSON.stringify(bands), /dosing|injection|taper/, 'nothing of the prose leaks into the bands')
   assert.deepEqual(eventBands([{ from: '2026-01-01', label: 'one day', note: 'x' }]), [{ from: '2026-01-01', label: 'one day' }], 'a single-day event has no `to`')
 })
 
@@ -26,6 +36,21 @@ test('a draw carries its own notes, keyed by marker; a clean draw carries nothin
   assert.equal(readingNoteFor('estradiol', '2026-09-09'), null)
   assert.equal(isCensoredOn('testosterone_total', '2026-09-09'), true)
   assert.equal(isCensoredOn('estradiol', '2026-10-17'), false, 'a provenance note is not a bound')
+  // No notes on file at all (the demo sandbox, a database before its migration): nothing, quietly.
+  assert.equal(notesIn({}, '2026-09-09'), undefined)
+  assert.equal(noteIn({}, 'estradiol', '2026-08-15'), null)
+  assert.equal(censoredIn({}, 'testosterone_total', '2026-09-09'), false)
+})
+
+test('the rows of the table index into the same shape: by marker, each marker in date order', () => {
+  assert.deepEqual(indexReadingNotes(READING_NOTE_ROWS.map(r => ({ ...r, censored: !!r.censored }))), READING_NOTES)
+  // Whatever order the rows arrive in, and a note that is not censored carries no flag at all.
+  const shuffled = indexReadingNotes([
+    { id: 2, marker: 'ferritin', date: '2031-03-01', note: 'later', censored: false },
+    { id: 1, marker: 'ferritin', date: '2031-01-01', note: 'earlier', censored: true }
+  ])
+  assert.deepEqual(shuffled, { ferritin: [{ date: '2031-01-01', note: 'earlier', censored: true }, { date: '2031-03-01', note: 'later' }] })
+  assert.deepEqual(indexReadingNotes([]), {})
 })
 
 test('the client helpers read the notes off the draw — a draw without them, or no draw, is clean', () => {
@@ -44,7 +69,7 @@ test('a bound is a floor, a ceiling or a limit, and is printed with the sign the
   assert.equal(boundKind(floor, 'lh'), 'floor')
   assert.equal(boundValueText('0.3', floor, 'lh'), '<0.3')
   assert.equal(boundPhrase('floor'), 'below the assay\'s floor')
-  // The Sep 9 immunoassay testosterone: ">1500", a ceiling, by the printed qualifier.
+  // An immunoassay testosterone printed ">1500": a ceiling, by the printed qualifier.
   const ceiling = { date: '2026-09-09', markers: { testosterone_total: 1500 }, readings: { testosterone_total: { qualifier: '>' } }, notes: readingNotesOn('2026-09-09') }
   assert.equal(boundKind(ceiling, 'testosterone_total'), 'ceiling')
   assert.equal(boundValueText(1500, ceiling, 'testosterone_total'), '>1500')
@@ -64,7 +89,7 @@ test('a bound is a floor, a ceiling or a limit, and is printed with the sign the
 })
 
 // Audit #44 item 32: the /ask fact sheet printed `testosterone_total 1500` for a ceiling. The
-// fixtures are made up; the last check runs the real hand notes through the same function.
+// fixtures are made up; the last check runs every note of the fixture through the same function.
 test('the fact sheet prints a reading as the report did, daggers the marked ones and lists their notes', () => {
   const { lines, notes } = labFactLines([
     { date: '2031-01-05', fasting: true, markers: { testosterone_total: 900, lh: 0.3, hdl: null }, readings: { testosterone_total: { lab: 'Quest' }, lh: { qualifier: '<', lab: 'Quest', assay: 'immunoassay' } } },

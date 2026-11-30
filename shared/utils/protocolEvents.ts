@@ -1,11 +1,13 @@
 // Dated one-off events and goal statements for the AI prompts — the SHAPES and the prose
 // builders only. The entries themselves (the owner's travel, draw-day deviations, a course of
-// medication: personal context in plain prose) live in server/data/protocolEvents.ts, so they
-// never reach the client bundle, which anyone can download (audit #43 item 48). The trend charts
-// get only what a band needs, {from, to, label}, through /api/labs/notes.
+// medication: personal context in plain prose) are rows in protocol_events and protocol_goals
+// (migration 0026), entered on /tools/context and loaded by server/utils/contextNotes.ts. They
+// are in neither the client bundle, which anyone can download (audit #43 item 48), nor the
+// repository, which is public (audit #44 item 58). The trend charts get only what a band needs,
+// {from, to, label}, through /api/labs/notes.
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
-import { diffDays } from './dates.ts'
+import { diffDays, shiftDays } from './dates.ts'
 
 export interface ProtocolEvent {
   /** First day, YYYY-MM-DD. */
@@ -48,6 +50,11 @@ export function goalContext(asOf: string, goals: ProtocolGoal[]): string {
   const current = goals.filter(g => g.from <= asOf).at(-1)
   if (!current) return ''
   return `Current goals (stated ${current.from}) — the frame for reading lab draws, not something to restate in a day's recap: ${current.note}`
+}
+
+/** The last day the prompts still read an event: its end plus its relevance window. */
+export function eventReadThrough(e: Pick<ProtocolEvent, 'from' | 'to' | 'relevanceDays'>): string {
+  return shiftDays(e.to ?? e.from, e.relevanceDays ?? EVENT_RELEVANCE_DAYS)
 }
 
 // The dated notes in force on `asOf`: begun by then and not yet past their relevance window.

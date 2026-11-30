@@ -3,7 +3,7 @@
 // the assay when the test name says one, and which PDF it came from. Stored on the draw as
 // `labs_entries.readings` (migration 0021), keyed by marker like `markers`, and merged per key
 // on a same-date save exactly as the values are. A bound is censored by data from here on
-// (shared/utils/labNotes.ts isCensored reads the qualifier); the hand-written READING_NOTES stay
+// (shared/utils/labNotes.ts isCensored reads the qualifier); the hand-written reading notes (the reading_notes table) stay
 // for the explanations and for the draws saved before this existed.
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.

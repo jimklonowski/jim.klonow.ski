@@ -3,8 +3,9 @@
 // sensitive estradiol is its own key, and the drug caveats name the right compounds.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
 import { BIOMARKERS } from '../app/data/biomarkers.ts'
-import { MARKER_CAVEATS, READING_NOTES } from '../server/data/markerCaveats.ts'
+import { MARKER_CAVEATS } from '../server/data/markerCaveats.ts'
 
 test('cystatin C, free T4/T3, DHT and the sensitive estradiol are catalogued with units and ranges', () => {
   const expect = {
@@ -35,11 +36,15 @@ test('DHT is caveated on the 5-ARIs and the thyroid pair on growth hormone', () 
   }
 })
 
-test('the two split estradiol draws carry a note on both keys, neither censored', () => {
-  for (const key of ['estradiol', 'estradiol_sensitive']) {
-    assert.deepEqual(READING_NOTES[key].map(n => n.date), ['2026-08-15', '2026-10-17'], key)
-    assert.ok(READING_NOTES[key].every(n => !n.censored), `${key} notes are provenance, not bounds`)
+test('the caveat table is general knowledge: compounds and how to read a marker on them, nobody\'s record', () => {
+  // What is personal — a note on one reading, a dated event, a goal — is a row in the database
+  // (migration 0026). This file is in a public repository (audit #44 item 58).
+  for (const [key, caveat] of Object.entries(MARKER_CAVEATS)) {
+    assert.ok(BIOMARKERS[key], `${key} is a catalogued marker`)
+    assert.ok(caveat.compounds.length && caveat.note.length > 80, key)
+    assert.doesNotMatch(caveat.note, /\b20\d\d-\d\d-\d\d\b/, `${key}: no dated event in a caveat`)
   }
-  assert.match(READING_NOTES.estradiol_sensitive[1].note, /157/)
-  assert.match(READING_NOTES.estradiol[1].note, /126/)
+  const source = readFileSync(new URL('../server/data/markerCaveats.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /READING_NOTES|\b20\d\d-\d\d-\d\d\b/, 'no per-draw note, and no date, in the file')
+  assert.equal(existsSync(new URL('../server/data/protocolEvents.ts', import.meta.url)), false, 'the events and the goal are rows, not a file')
 })

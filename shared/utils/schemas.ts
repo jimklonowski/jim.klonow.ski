@@ -640,6 +640,36 @@ export const zAuditList = z.object({
 
 export const zAuditRestore = z.object({ id: zId })
 
+// --- /tools/context: the dated events, the goal statements, the reading notes (migration 0026) ---
+
+// Prose given to the model as written: long (the longest on file is ~2,200 characters), bounded.
+const zContextNote = zText(6000).min(1)
+
+export const zContextSave = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('event'),
+    id: zId.optional(),
+    from: zIsoDate,
+    to: zOptDate,
+    // Days after the end the prompts keep reading it; blank = the default.
+    relevanceDays: z.number().int().min(0).max(3650).nullish().transform(v => v ?? null),
+    // The chart band's few words; blank = no band.
+    label: zOptText(40),
+    note: zContextNote
+  }).refine(e => !e.to || e.to >= e.from, { message: 'The last day cannot be before the first', path: ['to'] }),
+  z.object({ kind: z.literal('goal'), id: zId.optional(), from: zIsoDate, note: zContextNote }),
+  z.object({
+    kind: z.literal('reading'),
+    id: zId.optional(),
+    marker: z.string().trim().max(64).regex(/^[a-z0-9_]+$/),
+    date: zIsoDate,
+    censored: z.boolean().default(false),
+    note: zContextNote
+  })
+])
+
+export const zContextDelete = z.object({ kind: z.enum(['event', 'goal', 'reading']), id: zId })
+
 // --- shared by the delete endpoints ---
 
 export const zIdOnly = z.object({ id: zId })
