@@ -65,6 +65,84 @@ test('a reading drawn on a confounding medication decides nothing', () => {
   assert.equal(goalVerdict(goal(), all, '2026-12-16', { confoundedBy: () => null }).status, 'met')
 })
 
+// --- when a confounded marker can be read again (audit #44 item 63) ---
+
+test('a confounded goal names the first clean read: the day after the course and its tail end', () => {
+  const hdlGoal = goal({ marker: 'hdl', comparator: 'at_least', target: 45, cycle_id: null })
+  const onCourse = date => (date >= '2026-11-07' && date <= '2027-07-04' ? 'Isotretinoin' : null)
+  // The course's dated span ends 2027-07-04 (its last day plus the tail); the day after is clean.
+  const dated = date => (onCourse(date) ? { compound: 'Isotretinoin', until: '2027-07-04', open: false } : null)
+  const all = [...draws, draw('2026-12-15', { hdl: 41 })]
+  const mid = goalVerdict(hdlGoal, all, '2026-12-16', { confoundedBy: onCourse, confoundedUntil: dated })
+  assert.equal(mid.status, 'confounded')
+  assert.equal(mid.cleanFrom, '2027-07-05')
+  assert.equal(mid.blockedBy, null)
+  assert.equal(mid.reason, '41 on 2026-12-15 was drawn on Isotretinoin, which moves this marker — it decides nothing; first clean read from 2027-07-05, once Isotretinoin has cleared')
+  assert.equal(goalLine(mid, { label: 'HDL', unit: 'mg/dL' }), `- HDL at or over 45 mg/dL: CONFOUNDED — ${mid.reason}`)
+
+  // The course is over and its tail has passed, but the last draw on file is still the one taken
+  // on it: nothing to wait for but the draw.
+  const after = goalVerdict(hdlGoal, all, '2027-07-20', { confoundedBy: onCourse, confoundedUntil: dated })
+  assert.equal(after.status, 'confounded')
+  assert.equal(after.cleanFrom, null)
+  assert.match(after.reason, /it decides nothing; a draw from today on is a clean read$/)
+  // …and a draw after the course decides it.
+  const judged = goalVerdict(hdlGoal, [...all, draw('2027-07-20', { hdl: 47 })], '2027-07-21', { confoundedBy: onCourse, confoundedUntil: dated })
+  assert.equal(judged.status, 'met')
+  assert.equal(judged.cleanFrom, null)
+})
+
+test('a goal still waiting on a draw says not to take it mid-course', () => {
+  const hdlGoal = goal({ marker: 'hdl', comparator: 'at_least', target: 45, cycle_id: null })
+  const onCourse = date => (date >= '2026-11-07' && date <= '2027-07-04' ? 'Isotretinoin' : null)
+  const dated = date => (onCourse(date) ? { compound: 'Isotretinoin', until: '2027-07-04', open: true } : null)
+  // The only HDL on file is from before the course, and misses: NOT MET — but a retest now would
+  // be read on the drug, so the line says when one would count.
+  const before = [draw('2026-10-17', { hdl: 41 })]
+  const notMet = goalVerdict(hdlGoal, before, '2026-12-16', { confoundedBy: onCourse, confoundedUntil: dated })
+  assert.equal(notMet.status, 'not-met')
+  assert.equal(notMet.cleanFrom, '2027-07-05')
+  assert.equal(notMet.reason, '41 on 2026-10-17 against at or over 45 — next clean read from 2027-07-05')
+  const none = goalVerdict(hdlGoal, [], '2026-12-16', { confoundedBy: onCourse, confoundedUntil: dated })
+  assert.equal(none.reason, 'no usable reading on file — next clean read from 2027-07-05')
+  // A goal already met needs no draw, and is told nothing about one.
+  const met = goalVerdict(hdlGoal, [draw('2026-10-17', { hdl: 52 })], '2026-12-16', { confoundedBy: onCourse, confoundedUntil: dated })
+  assert.equal(met.status, 'met')
+  assert.doesNotMatch(met.reason, /clean read/)
+  // Before the course starts a draw today is a clean one.
+  assert.equal(goalVerdict(hdlGoal, before, '2026-11-01', { confoundedBy: onCourse, confoundedUntil: dated }).cleanFrom, null)
+})
+
+test('a medication with no end date gives no date, and says so', () => {
+  // PSA on a standing 5-ARI: the row has no end, so nothing says when a reading stops being halved.
+  const psaGoal = goal({ marker: 'psa', comparator: 'below', target: 2, cycle_id: null })
+  const standing = { confoundedBy: () => 'Finasteride', confoundedUntil: () => ({ compound: 'Finasteride', until: null, open: true }) }
+  const v = goalVerdict(psaGoal, [draw('2026-10-17', { psa: 0.6 })], '2026-11-09', standing)
+  assert.equal(v.status, 'confounded')
+  assert.equal(v.cleanFrom, null, 'no date is invented')
+  assert.equal(v.blockedBy, 'Finasteride')
+  assert.match(v.reason, /it decides nothing; no clean read while Finasteride is on the protocol$/)
+  assert.equal(goalVerdict(psaGoal, [], '2026-11-09', standing).reason, 'no usable reading on file — no clean read while Finasteride is on the protocol')
+})
+
+test('a marker both rules touch waits for the later of the two', () => {
+  // Made up for the arithmetic: a red-cell marker that a course also moved. Clear of the course on
+  // Dec 1, but a turnover window runs to Feb 20: the first clean read is the day after the window.
+  const turnover = [{ from: '2026-10-24', to: '2027-02-20', change: 'hCG 300→250 IU' }]
+  const under50 = goal({ comparator: 'below', target: 50 })
+  const v = goalVerdict(under50, [draw('2026-10-17', { hematocrit: 51.7 })], '2026-11-09', {
+    windows: turnover,
+    confoundedUntil: () => ({ compound: 'Somedrug', until: '2026-11-30', open: false })
+  })
+  assert.equal(v.cleanFrom, '2027-02-21')
+  // The other way round: the window closes first, the course later.
+  const later = goalVerdict(under50, [draw('2026-10-17', { hematocrit: 51.7 })], '2026-11-09', {
+    windows: turnover,
+    confoundedUntil: () => ({ compound: 'Somedrug', until: '2027-04-30', open: false })
+  })
+  assert.equal(later.cleanFrom, '2027-05-01')
+})
+
 // --- the hematocrit page's own rules (audit #44 item 16) ---
 // The T cut of Aug 24 and the hCG cut of Oct 24, each with its 120-day turnover window.
 const windows = [

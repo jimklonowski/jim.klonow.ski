@@ -48,6 +48,17 @@ test('no goals → nothing; goals → each verdict, the cycle roll-up, and the s
 test('a reading drawn on the course is CONFOUNDED, and a done cycle\'s goals are not narrated', async () => {
   const text = await markerGoalsContext(fakeDb({ goals, cycles: [primo], labs }), '2026-12-16', protocol)
   assert.match(text, /- HDL at or over 45 mg\/dL: CONFOUNDED — 41 on 2026-12-15 was drawn on Isotretinoin, which moves this marker — it decides nothing/)
+  // The protocol row has no end and no cycle carries the course: nothing on file says when it
+  // stops, and the line says that instead of inventing a date (audit #44 item 63).
+  assert.match(text, /it decides nothing; no clean read while Isotretinoin is on the protocol/)
+  // With the course planned as a cycle (30 weeks from Nov 7), the date is its last day plus the tail.
+  const courseCycle = { id: 4, name: 'Isotretinoin Course', start_date: '2026-11-07', start_precision: 'day', planned_weeks: 30, planned_days: null, actual_end: null, goal: null, notes: null, compounds: JSON.stringify([{ compound: 'Isotretinoin', dose: 40, unit: 'mg', weekdays: [0, 1, 2, 3, 4, 5, 6], fromWeek: 1, toWeek: null }]) }
+  const planned = await markerGoalsContext(fakeDb({ goals, cycles: [primo, courseCycle], labs }), '2026-12-16', protocol)
+  const dated = /- HDL at or over 45 mg\/dL: CONFOUNDED — [^\n]*; first clean read from (\d{4}-\d{2}-\d{2}), once Isotretinoin has cleared/.exec(planned)
+  assert.ok(dated, planned.split('\n').find(l => l.includes('HDL')))
+  assert.match(planned, /for a medication, that is the day after its course and tail end as planned/)
+  // 30 weeks from 2026-11-07 end on 2027-06-04; thirty days of tail; the day after.
+  assert.equal(dated[1], '2027-07-05')
   assert.match(text, /NO-GO \(0 met, 1 not met, 2 undecided\)/, 'confounded counts as undecided, never as a miss')
   const done = { ...primo, start_date: '2025-01-05' }
   const old = await markerGoalsContext(fakeDb({ goals: goals.slice(0, 2), cycles: [done], labs }), '2026-11-09', protocol)

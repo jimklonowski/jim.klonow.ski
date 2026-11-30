@@ -1,5 +1,5 @@
 import { ISOTRETINOIN, courseCaveatSpans } from '#shared/utils/accutane'
-import { caveatCompoundOn, isCensored, readingNotesOn } from '#shared/utils/labNotes'
+import { caveatCompoundOn, caveatHorizon, isCensored, readingNotesOn } from '#shared/utils/labNotes'
 import type { Readings } from '#shared/utils/labReadings'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 import type { GoalDraw, MarkerGoal } from '#shared/utils/markerGoals'
@@ -81,6 +81,7 @@ export async function markerGoalsContext(db: D1Database, asOf: string, protocol:
   const phlebotomies = visits.filter(p => p.date <= asOf)
   const verdictOf = (g: MarkerGoal) => goalVerdict(g, draws, asOf, {
     confoundedBy: date => caveatCompoundOn(MARKER_CAVEATS, g.marker, date, spans),
+    confoundedUntil: date => caveatHorizon(MARKER_CAVEATS, g.marker, date, spans),
     windows,
     phlebotomies
   })
@@ -100,5 +101,5 @@ export async function markerGoalsContext(db: D1Database, asOf: string, protocol:
   const standing = goals.filter(g => g.cycle_id == null)
   if (standing.length) sections.push(`Standing marker goals, verdict as of ${asOf}:\n${standing.map(line).join('\n')}`)
   if (!sections.length) return ''
-  return `${sections.join('\n\n')}\nThese verdicts are computed from the draws on file: report them as given (MET / NOT MET / INSUFFICIENT / CONFOUNDED / TOO EARLY) rather than re-judging, and name what a draw would need to show to change one. A CONFOUNDED reading was taken on a medication known to move that marker and settles nothing about the goal. A TOO EARLY reading was taken before a dose change could show in red-cell mass, or in the weeks after a phlebotomy: it settles nothing either, and where a line names the first clean read, a draw before that date will not decide the goal.`
+  return `${sections.join('\n\n')}\nThese verdicts are computed from the draws on file: report them as given (MET / NOT MET / INSUFFICIENT / CONFOUNDED / TOO EARLY) rather than re-judging, and name what a draw would need to show to change one. A CONFOUNDED reading was taken on a medication known to move that marker and settles nothing about the goal. A TOO EARLY reading was taken before a dose change could show in red-cell mass, or in the weeks after a phlebotomy: it settles nothing either. Where a line names the first clean read, a draw before that date will not decide the goal — for a medication, that is the day after its course and tail end as planned, so it moves if the course does; where a line says there is no clean read while a medication is on the protocol, no date can be given.`
 }

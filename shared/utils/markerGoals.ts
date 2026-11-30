@@ -15,9 +15,14 @@
 // beside it said NOT MET and the cycle rolled up to NO-GO. Such a reading is TOO EARLY, and the
 // verdict names the first day a draw would be a clean one.
 //
+// The same date is named for a reading drawn on a medication (audit #44 item 63): the day after
+// the compound's dated span ends — a course and its tail — so CONFOUNDED says when it stops
+// being so, and a goal still waiting on a draw says not to take that draw mid-course.
+//
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
+import { shiftDays } from './dates.ts'
 import { firstCleanDay, readingTags, type Phlebotomy, type TransitionalWindow } from './hematocrit.ts'
-import { isCensored, type NotedDraw } from './labNotes.ts'
+import { isCensored, type CaveatHorizon, type NotedDraw } from './labNotes.ts'
 
 export type GoalComparator = 'below' | 'at_most' | 'above' | 'at_least' | 'falling' | 'rising'
 
@@ -70,10 +75,14 @@ export interface GoalVerdict {
   confoundedBy: string | null
   /**
    * The first day a new draw of this marker would be a clean read, when that is still ahead of
-   * `asOf` (a turnover window is open, or a phlebotomy is recent); null when a draw today would
-   * be one, and for markers neither rule touches.
+   * `asOf` (a turnover window is open, a phlebotomy is recent, or a medication that moves the
+   * marker runs to a known date); null when a draw today would be one, for markers no rule
+   * touches, and when no date can be named (see `blockedBy`).
    */
   cleanFrom: string | null
+  /** A medication that moves this marker and has no end date on file: no draw is a clean read
+   * while it is on the protocol, and no date can be named. Null otherwise. */
+  blockedBy: string | null
   /** One line of why, for the chip title and the prompt. */
   reason: string
 }
@@ -83,6 +92,9 @@ export interface GoalEvidence {
   /** The protocol compound that skews this marker on a date, or null (caveatCompoundOn over the
    * marker caveats and the protocol spans). */
   confoundedBy?: (date: string) => string | null
+  /** How long that lasts, looking forward from a date (caveatHorizon over the same caveats and
+   * spans); null when the marker is not skewed on it. */
+  confoundedUntil?: (date: string) => CaveatHorizon | null
   /** The turnover windows after each dose change of an erythropoietic compound (transitionalWindows). */
   windows?: readonly TransitionalWindow[]
   /** The phlebotomy log. */
@@ -123,25 +135,41 @@ function holds(comparator: GoalComparator, value: number, target: number): boole
  * that moves the marker (CONFOUNDED); for a trend, older than the goal (nothing new to judge);
  * tagged transitional or post-phlebotomy by the hematocrit rules (TOO EARLY); and only then
  * compared. A verdict that is not MET also says when the next clean read is possible, if that
- * is not yet — so a NOT MET resting on a reading from before a dose cut reads as "not yet".
+ * is not yet — so a NOT MET resting on a reading from before a dose cut reads as "not yet",
+ * and one waiting on a lipid says the course has to clear first.
  */
 export function goalVerdict(goal: MarkerGoal, draws: readonly GoalDraw[], asOf: string, evidence: GoalEvidence = {}): GoalVerdict {
   const windows = evidence.windows ?? []
   const phlebotomies = evidence.phlebotomies ?? []
   const tagsOn = (date: string) => readingTags(goal.marker, date, windows, phlebotomies)
-  const clean = firstCleanDay(goal.marker, asOf, windows, phlebotomies)
-  const cleanFrom = clean > asOf ? clean : null
-  const waitNote = cleanFrom ? ` — next clean read from ${cleanFrom}` : ''
+  // A medication that moves the marker, as of today: until its dated span ends a new draw is
+  // confounded like the last, and with no end on file no date can be named at all.
+  const horizon = evidence.confoundedUntil?.(asOf) ?? null
+  const blockedBy = horizon && !horizon.until ? horizon.compound : null
+  const cleared = horizon?.until ? shiftDays(horizon.until, 1) : asOf
+  // Both rules have to be clear on the day: step past each until neither moves it.
+  const clean = firstCleanDay(goal.marker, cleared, windows, phlebotomies)
+  const cleanFrom = !blockedBy && clean > asOf ? clean : null
+  const waitNote = cleanFrom ? ` — next clean read from ${cleanFrom}` : blockedBy ? ` — no clean read while ${blockedBy} is on the protocol` : ''
 
   const readings = goalReadings(goal, draws, asOf)
   const latest = readings.at(-1) ?? null
-  const base = { goal, latest, previous: null as GoalReading | null, confoundedBy: null as string | null, cleanFrom }
+  const base = { goal, latest, previous: null as GoalReading | null, confoundedBy: null as string | null, cleanFrom, blockedBy }
   const pastDue = goal.by_date != null && asOf > goal.by_date
   const dueNote = pastDue ? ` — past the ${goal.by_date} date` : ''
 
   if (!latest) return { ...base, status: 'insufficient', reason: `no usable reading on file${dueNote}${waitNote}` }
   const compound = evidence.confoundedBy?.(latest.date) ?? null
-  if (compound) return { ...base, status: 'confounded', confoundedBy: compound, reason: `${fmt(latest.value)} on ${latest.date} was drawn on ${compound}, which moves this marker — it decides nothing` }
+  if (compound) {
+    // When it stops deciding nothing: a date when the compound's span has one, plainly no date
+    // when it has none, and "now" when the course is already behind and only the draw is missing.
+    const next = cleanFrom
+      ? `first clean read from ${cleanFrom}, once ${horizon?.compound ?? compound} has cleared`
+      : blockedBy
+        ? `no clean read while ${blockedBy} is on the protocol`
+        : 'a draw from today on is a clean read'
+    return { ...base, status: 'confounded', confoundedBy: compound, reason: `${fmt(latest.value)} on ${latest.date} was drawn on ${compound}, which moves this marker — it decides nothing; ${next}` }
+  }
 
   const trend = isTrendGoal(goal.comparator)
   if (trend && latest.date < goal.stated) return { ...base, status: 'insufficient', reason: `no draw since the goal was set on ${goal.stated}${dueNote}${waitNote}` }

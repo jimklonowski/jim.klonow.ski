@@ -526,7 +526,7 @@ import { slotKeyOn, markerSlotLabel } from '#shared/utils/estradiol'
 import { checkpointPlan, planInWindow } from '#shared/utils/plannedDraws'
 import type { CycleSignal } from '#shared/utils/cycleSignals'
 import { computeCycleSignals } from '#shared/utils/cycleSignals'
-import { caveatCompoundOn } from '#shared/utils/labNotes'
+import { caveatCompoundOn, caveatHorizon } from '#shared/utils/labNotes'
 import type { GoalComparator, GoalStatus, MarkerGoal } from '#shared/utils/markerGoals'
 import {
   GOAL_COMPARATORS, STATUS_WORD, VERDICT_WORD, cycleGoalSummary, goalLabel, goalVerdict, goalsForCycle, isTrendGoal
@@ -790,6 +790,7 @@ const goalVerdicts = computed(() => {
   return goalsForCycle(goalsData.value ?? [], cycle.value.id)
     .map(g => goalVerdict(g, draws.value, today.value, {
       confoundedBy: date => caveatCompoundOn(caveats, g.marker, date, caveatSpans.value),
+      confoundedUntil: date => caveatHorizon(caveats, g.marker, date, caveatSpans.value),
       windows: turnoverWindows.value,
       phlebotomies: phlebData.value ?? []
     }))

@@ -11,6 +11,7 @@
 // The helpers below are the pure half, over those shapes.
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
+import { shiftDays } from './dates.ts'
 import { isBoundReading, readingOn, readingValueText, type ProvenancedDraw } from './labReadings.ts'
 import type { EventBand } from './protocolEvents.ts'
 import type { ProtocolRule } from './protocolRules.ts'
@@ -63,6 +64,45 @@ export function caveatCompoundOn(caveats: Record<string, MarkerCaveat>, key: str
   const caveat = caveats[key]
   if (!caveat) return null
   return spans.find(r => caveat.compounds.includes(r.compound) && ruleActiveOn(r, date))?.compound ?? null
+}
+
+/** How long a marker stays skewed, looking forward from a date (caveatHorizon). */
+export interface CaveatHorizon {
+  /** The compound skewing the marker on that date. */
+  compound: string
+  /**
+   * The last day a DATED span of a caveat compound covers, following spans that run on into one
+   * another; null when the only cover is a row with no end date (a standing med, a protocol row
+   * still running), which says nothing about when it stops.
+   */
+  until: string | null
+  /** A row with no end date still covers the day after `until`: the date comes from a plan (the
+   * course's cycle and its tail) and holds only if that row has ended by then. */
+  open: boolean
+}
+
+/**
+ * When a draw of this marker stops being skewed by a medication, as far as the dates on file
+ * say: null when it is not skewed on `date`. The spans are the ones caveatCompoundOn reads, so
+ * a marker goal's "first clean read" and the star on a reading agree to the day (audit #44
+ * item 63): a draw on the day after `until` is the first one that carries no star.
+ */
+export function caveatHorizon(caveats: Record<string, MarkerCaveat>, key: string, date: string, spans: CaveatSpan[]): CaveatHorizon | null {
+  const caveat = caveats[key]
+  if (!caveat) return null
+  const mine = spans.filter(s => caveat.compounds.includes(s.compound))
+  const first = mine.find(s => ruleActiveOn(s, date))
+  if (!first) return null
+  let until: string | null = null
+  let day = date
+  // Each pass steps past the dated spans covering `day`; back-to-back spans take a few passes.
+  for (let pass = 0; pass <= mine.length; pass++) {
+    const last = mine.filter(s => s.to && ruleActiveOn(s, day)).map(s => s.to as string).sort().at(-1)
+    if (!last) break
+    until = last
+    day = shiftDays(last, 1)
+  }
+  return { compound: first.compound, until, open: mine.some(s => !s.to && ruleActiveOn(s, day)) }
 }
 
 /** A draw as the list serves it: its per-marker notes and provenance, when it has any. */

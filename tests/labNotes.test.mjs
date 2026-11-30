@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  LAB_FACT_LEGEND, boundKind, boundPhrase, boundValueText, caveatCompoundOn, isCensored, labFactLines, readingNoteOn,
+  LAB_FACT_LEGEND, boundKind, boundPhrase, boundValueText, caveatCompoundOn, caveatHorizon, isCensored, labFactLines, readingNoteOn,
   isCensoredOn as censoredIn, readingNoteFor as noteIn, readingNotesOn as notesIn
 } from '../shared/utils/labNotes.ts'
 import { eventBands } from '../shared/utils/protocolEvents.ts'
@@ -133,4 +133,39 @@ test('the medication caveat follows the protocol dates, over the caveats the ser
   assert.equal(caveatCompoundOn(MARKER_CAVEATS, 'ldl', '2026-12-01', spans), 'Isotretinoin')
   assert.equal(caveatCompoundOn(MARKER_CAVEATS, 'hematocrit', '2026-12-01', spans), null, 'no caveat for the marker')
   assert.equal(caveatCompoundOn({}, 'psa', '2026-09-09', spans), null, 'the demo sandbox is sent no caveats')
+})
+
+// Audit #44 item 63: how long a marker stays skewed, over the same caveats and spans — so the
+// first clean read a goal names is the first day a reading would carry no star.
+test('a marker is skewed until the dated spans covering it end; a row with no end gives no date', () => {
+  const horizon = (key, date, spans) => caveatHorizon(MARKER_CAVEATS, key, date, spans)
+  const course = { compound: 'Isotretinoin', from: '2026-11-07', to: '2027-07-04' }
+  assert.deepEqual(horizon('ldl', '2026-12-01', [course]), { compound: 'Isotretinoin', until: '2027-07-04', open: false })
+  assert.equal(horizon('ldl', '2026-11-06', [course]), null, 'not skewed yet')
+  assert.equal(horizon('ldl', '2027-07-05', [course]), null, 'the day after the span is clean')
+  assert.equal(horizon('hematocrit', '2026-12-01', [course]), null, 'no caveat for the marker')
+  assert.equal(horizon('ldl', '2026-12-01', [{ compound: 'Finasteride', from: '2026-01-01', to: null }]), null, 'a span of some other compound')
+  // The star and the date agree to the day.
+  assert.equal(caveatCompoundOn(MARKER_CAVEATS, 'ldl', '2027-07-04', [course]), 'Isotretinoin')
+  assert.equal(caveatCompoundOn(MARKER_CAVEATS, 'ldl', '2027-07-05', [course]), null)
+
+  // The course as the pages hand it over: the protocol row (no end yet), the planned cycle with
+  // its tail, and the dose log's own span, which ends a month after the latest capsule.
+  const running = [
+    { compound: 'Isotretinoin', from: '2026-11-07', to: null },
+    course,
+    { compound: 'Isotretinoin', from: '2026-11-07', to: '2026-12-30' }
+  ]
+  assert.deepEqual(horizon('alt', '2026-12-01', running), { compound: 'Isotretinoin', until: '2027-07-04', open: true }, 'the latest dated end, flagged as resting on the plan')
+  // Spans that run on into one another are followed to the end of the last.
+  const backToBack = [
+    { compound: 'Isotretinoin', from: '2026-11-07', to: '2027-02-28' },
+    { compound: 'Isotretinoin', from: '2027-03-01', to: '2027-05-31' },
+    { compound: 'Isotretinoin', from: '2027-08-01', to: '2027-09-30' }
+  ]
+  assert.equal(horizon('hdl', '2026-12-01', backToBack).until, '2027-05-31', 'through the second, not across the gap to the third')
+  // A standing med with no end: skewed, and nothing says until when.
+  const standing = [{ compound: 'Finasteride', from: '2026-07-29', to: null }]
+  assert.deepEqual(horizon('psa', '2026-12-01', standing), { compound: 'Finasteride', until: null, open: true })
+  assert.equal(caveatHorizon({}, 'psa', '2026-12-01', standing), null, 'the demo sandbox is sent no caveats')
 })

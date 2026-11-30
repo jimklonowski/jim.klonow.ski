@@ -197,7 +197,7 @@ import { diffDays } from '#shared/utils/dates'
 import { slotKeyOn, markerSlotLabel } from '#shared/utils/estradiol'
 import { activeSignals, computeCycleSignals, signalShorthand } from '#shared/utils/cycleSignals'
 import { courseCaveatSpans } from '#shared/utils/accutane'
-import { caveatCompoundOn } from '#shared/utils/labNotes'
+import { caveatCompoundOn, caveatHorizon } from '#shared/utils/labNotes'
 import { VERDICT_WORD, cycleGoalSummary, goalLabel, goalVerdict, goalsForCycle } from '#shared/utils/markerGoals'
 import { transitionalWindows } from '#shared/utils/hematocrit'
 import { effectiveRules } from '~/utils/adherence'
@@ -262,12 +262,14 @@ const goalsLine = computed(() => {
   const phlebotomies = phlebData.value ?? []
   const verdicts = goals.map(g => goalVerdict(g, props.draws, today.value, {
     confoundedBy: d => caveatCompoundOn(caveats, g.marker, d, spans),
+    confoundedUntil: d => caveatHorizon(caveats, g.marker, d, spans),
     windows,
     phlebotomies
   }))
   const s = cycleGoalSummary(verdicts)
   const blocker = verdicts.find(v => v.status === 'not-met')
-  // The day the last waiting goal can be read cleanly, when one is waiting on a turnover window.
+  // The day the last waiting goal can be read cleanly, when one is waiting on a turnover window
+  // or on a medication that moves its marker to clear (the course and its tail).
   const cleanFrom = verdicts.filter(v => v.status !== 'met' && v.cleanFrom).map(v => v.cleanFrom!).sort().at(-1)
   const wait = cleanFrom ? ` · clean read from ${formatDate(cleanFrom, 'monthDay')}` : ''
   const detail = blocker
