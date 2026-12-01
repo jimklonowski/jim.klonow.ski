@@ -107,6 +107,31 @@ test('a day with nothing logged is not worth a recap, though the schedule still 
   assert.equal(bare.lines.some(l => l.startsWith('Schedule check')), false)
 })
 
+// The dashboard's same-day regenerate: `today` is the day itself and the clock rides along.
+test('a day still under way: the hour leads the sheet and the running totals say "so far"', async () => {
+  const open = await dailyDigestFacts(seeded().d1, DAY, RULES, DAY, '15:20')
+  assert.match(open.lines[0], /^Day still under way: this recap is being written at 15:20 Chicago time \(afternoon\)/)
+  assert.equal(lineOf(open, 'Sodas so far:'), 'Sodas so far: 2, ~24 oz (Dr Pepper x2)')
+  assert.equal(lineOf(open, 'Water so far:'), 'Water so far: 60 oz over 2 pours (incl. 20 oz of sports drink)')
+  assert.equal(lineOf(open, 'Water goal:'), 'Water goal: 100 oz/day — 40 oz to go (60 oz so far at 15:20; the day is still under way, so this is what is left, not a shortfall)')
+  assert.equal(lineOf(open, 'Whoop strain so far:'), 'Whoop strain so far: 12.3')
+  assert.equal(lineOf(open, 'Workouts so far:'), 'Workouts so far: Cycling 46min 410kcal strain 9.8')
+  // The morning's readings are final and read as before.
+  assert.equal(lineOf(open, 'Sleep:'), 'Sleep: 7h 0m (88% performance) — 1h 35m deep, 1h 50m REM')
+  assert.equal(lineOf(open, 'Resting HR:'), 'Resting HR: 55 bpm')
+  assert.equal(open.lines.some(l => /^(Sodas|Water|Whoop strain|Workouts):/.test(l)), false, 'no line still reads as a final total')
+  const closed = await dailyDigestFacts(seeded().d1, DAY, RULES, TODAY, '15:20')
+  assert.deepEqual(open.stats, closed.stats, 'the stored stats are the same either way')
+
+  // A clock on a closed day changes nothing: the cron and a backfill write finished days.
+  assert.equal(closed.lines.some(l => /so far|under way/.test(l)), false)
+  assert.equal(lineOf(closed, 'Water goal:'), 'Water goal: 100 oz/day — 40 oz short (60 oz)')
+  // And the hour alone never makes an empty day worth a recap.
+  const empty = await dailyDigestFacts(seeded().d1, '2026-11-14', RULES, '2026-11-14', '05:10')
+  assert.equal(empty.hasData, false)
+  assert.match(empty.lines[0], /^Day still under way/)
+})
+
 // ── the week ─────────────────────────────────────────────────────────────────
 
 test('a week: averages over the days that have the figure, never over the days that do not', async () => {

@@ -1,6 +1,6 @@
 import { mergeRules } from '#shared/utils/cycles'
 import { eventContext } from '#shared/utils/protocolEvents'
-import { localToday } from '#shared/utils/time'
+import { localTimeNow, localToday } from '#shared/utils/time'
 import { digestPeriod } from '#shared/utils/digestGaps'
 import { dailyDigestFacts, digestTrends, weeklyDigestFacts } from './digestFacts'
 import { dailyDigestPrompt, weeklyDigestPrompt } from './digestPrompts'
@@ -97,10 +97,15 @@ export async function generateDigest(
   const [cycles, protocol, datedEvents, goalStatements] = await Promise.all([loadCycles(db), loadProtocol(db), loadProtocolEvents(db), loadProtocolGoals(db)])
   const rules = mergeRules(protocol.rules, cycles)
   const today = localToday()
+  // The home-timezone clock, for a daily written on the day itself (the dashboard's regenerate
+  // sends today's date): the fact sheet and the prompt then say what hour it is, so a recap at
+  // 05:00 reads one glass of water as an early hour and not as a day that ended short. Null for
+  // a closed day — the crons, a backfill, any earlier date.
+  const underWayAt = kind === 'daily' && end >= today ? localTimeNow() : null
 
   const built = kind === 'weekly'
     ? await weeklyDigestFacts(db, start, end, rules, today)
-    : await dailyDigestFacts(db, end, rules, today)
+    : await dailyDigestFacts(db, end, rules, today, underWayAt)
   if (!built.hasData) {
     return { ok: true, skipped: true, type: kind, period_start: start, period_end: end }
   }
@@ -144,7 +149,7 @@ export async function generateDigest(
   const regimen = [supplements, cyclesCtx, protocolChange, accutane, phlebotomies, goals, pgx, vaccines, plannedDraws, eventContext(end, datedEvents)].filter(Boolean).join('\n\n')
 
   const facts = built.lines.join('\n')
-  const prompt = kind === 'weekly' ? weeklyDigestPrompt(start, end, facts, regimen, protocol, goalStatements) : dailyDigestPrompt(end, facts, regimen, protocol, goalStatements)
+  const prompt = kind === 'weekly' ? weeklyDigestPrompt(start, end, facts, regimen, protocol, goalStatements) : dailyDigestPrompt(end, facts, regimen, protocol, goalStatements, underWayAt)
   const summary = await callClaude(prompt)
   await storeDigest(db, kind, start, end, summary, built.stats, prompt)
 

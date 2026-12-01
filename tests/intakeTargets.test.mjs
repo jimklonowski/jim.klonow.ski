@@ -2,7 +2,7 @@
 // the digest prompts that read them (server/utils/digestPrompts.ts) — audit #44 item 33.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { caffeineDayFact, intakeTargetsFor, proteinTargetDayFact, proteinTargetWeekFact, sodiumFibreFact, waterGoalDayFact, waterGoalWeekFact } from '../shared/utils/intakeTargets.ts'
+import { caffeineDayFact, dayPartOf, dayUnderWayFact, intakeTargetsFor, proteinTargetDayFact, proteinTargetWeekFact, sodiumFibreFact, waterGoalDayFact, waterGoalWeekFact } from '../shared/utils/intakeTargets.ts'
 import { dailyDigestPrompt, readerContext, weeklyDigestPrompt } from '../server/utils/digestPrompts.ts'
 import { labsSummaryPrompt } from '../server/utils/summaryPrompts.ts'
 import { AS_NEEDED, RULES, STANDING } from './_fixtures/protocol.mjs'
@@ -38,6 +38,32 @@ test('the Water goal line: the goal, whether it is the owner\'s, and the verdict
   assert.equal(waterGoalWeekFact(set, [104, 0, 60, 100, 0, 0, 99]), 'Water goal: 100 oz/day — met on 2 of the 4 days that logged water', 'an unlogged day is unknown, not a miss')
   assert.equal(waterGoalWeekFact(set, [120]), 'Water goal: 100 oz/day — met on 1 of the 1 day that logged water')
   assert.equal(waterGoalWeekFact(set, [0, 0]), 'Water goal: 100 oz/day')
+})
+
+// A daily regenerated on the day itself: the sheet had only the date, so 05:00 and 17:00 read
+// alike and the model wrote "water ended 8 oz short" at 15:20.
+test('a day still under way: the water left is "to go", and the sheet and the prompt carry the hour', () => {
+  const set = intakeTargetsFor({ water_goal_oz: '100' }, [], '2031-07-01')
+  assert.equal(waterGoalDayFact(set, 8, '05:10'), 'Water goal: 100 oz/day — 92 oz to go (8 oz so far at 05:10; the day is still under way, so this is what is left, not a shortfall)')
+  assert.equal(waterGoalDayFact(set, 104, '15:20'), 'Water goal: 100 oz/day — met already (104 oz so far)')
+  assert.doesNotMatch(waterGoalDayFact(set, 92, '15:20'), /short \(/, 'never the closed day\'s verdict')
+  assert.equal(waterGoalDayFact(set, 92, null), 'Water goal: 100 oz/day — 8 oz short (92 oz)', 'a closed day is still judged')
+
+  assert.deepEqual(['00:00', '04:59', '05:00', '07:59', '08:00', '11:59', '12:00', '16:59', '17:00', '20:59', '21:00', '23:59'].map(dayPartOf),
+    ['before dawn', 'before dawn', 'early morning', 'early morning', 'morning', 'morning', 'afternoon', 'afternoon', 'evening', 'evening', 'late evening', 'late evening'])
+  const line = dayUnderWayFact('05:10')
+  assert.match(line, /^Day still under way: this recap is being written at 05:10 Chicago time \(early morning\) on the day itself\./)
+  assert.match(line, /running totals as of that time, not the day's final figures/)
+
+  const protocol = { rules: RULES, standing: STANDING, asNeeded: AS_NEEDED, supplements: [] }
+  const open = dailyDigestPrompt('2026-11-19', line, '', protocol, GOALS, '05:10')
+  assert.match(open, /Check-in for Thursday, Nov 19, 2026, written at 05:10 Chicago time with the day still under way:/)
+  assert.ok(open.includes('"Day still under way" line'), 'the rules point at the line the sheet prints')
+  assert.match(open, /never say it "ended"/)
+  assert.match(open, /what stands out about the day so far —/)
+  const closed = dailyDigestPrompt('2026-11-19', 'Water: 92 oz', '', protocol, GOALS)
+  assert.match(closed, /Recap for Thursday, Nov 19, 2026:/)
+  assert.doesNotMatch(closed, /check-in|Check-in for|"Day still under way" line|day so far/, 'a closed day\'s prompt is unchanged')
 })
 
 test('the Protein target line: where the target comes from, and a verdict only on complete figures', () => {

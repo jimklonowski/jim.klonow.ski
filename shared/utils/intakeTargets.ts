@@ -34,10 +34,45 @@ function waterGoalHead(t: IntakeTargets): string {
   return `Water goal: ${oz(t.waterGoalOz)} oz/day${t.waterGoalSet ? '' : ' (the tracker\'s default; none is set on the profile)'}`
 }
 
-/** For a day that logged water: "Water goal: 100 oz/day — met (104 oz)" / "— 16 oz short (84 oz)". */
-export function waterGoalDayFact(t: IntakeTargets, dayOz: number): string {
+/**
+ * For a day that logged water: "Water goal: 100 oz/day — met (104 oz)" / "— 16 oz short (84 oz)".
+ * `openAt` is the home-timezone clock (HH:MM) when the day is still under way: the amount is then
+ * a running total, and what is left is "to go", never "short" — a recap regenerated at 05:00 with
+ * one glass logged used to read "92 oz short", and the model wrote the day off as a miss.
+ */
+export function waterGoalDayFact(t: IntakeTargets, dayOz: number, openAt?: string | null): string {
+  if (openAt) {
+    const verdict = dayOz >= t.waterGoalOz
+      ? `met already (${oz(dayOz)} oz so far)`
+      : `${oz(t.waterGoalOz - dayOz)} oz to go (${oz(dayOz)} oz so far at ${openAt}; the day is still under way, so this is what is left, not a shortfall)`
+    return `${waterGoalHead(t)} — ${verdict}`
+  }
   const verdict = dayOz >= t.waterGoalOz ? `met (${oz(dayOz)} oz)` : `${oz(t.waterGoalOz - dayOz)} oz short (${oz(dayOz)} oz)`
   return `${waterGoalHead(t)} — ${verdict}`
+}
+
+/** "early morning", "afternoon"… for a home-timezone HH:MM clock, so the model need not read the hour itself. */
+export function dayPartOf(clock: string): string {
+  const h = Number(clock.slice(0, 2))
+  if (h < 5) return 'before dawn'
+  if (h < 8) return 'early morning'
+  if (h < 12) return 'morning'
+  if (h < 17) return 'afternoon'
+  if (h < 21) return 'evening'
+  return 'late evening'
+}
+
+/**
+ * The line that tells the model a daily recap is being written on the day itself, and at what
+ * hour (`clock`, home-timezone HH:MM). Without it the sheet carried only the date, so a recap
+ * regenerated at 05:00 and one at 17:00 read the same: both narrated the day's running totals as
+ * its final ones ("water ended 8 oz short"). The dose schedule check already knew the day was
+ * open; nothing else did.
+ */
+export function dayUnderWayFact(clock: string): string {
+  return `Day still under way: this recap is being written at ${clock} Chicago time (${dayPartOf(clock)}) on the day itself. `
+    + 'Sleep, recovery, resting HR, HRV, weight and blood pressure are the night\'s and the morning\'s readings and stand as they are. '
+    + 'Water, sodas, other drinks, caffeine, meals, strain and workouts are running totals as of that time, not the day\'s final figures — more of each may still come.'
 }
 
 /** For a period: `dayOz` is the ounces of each day that logged any. "… — met on 2 of the 5 days that logged water". */

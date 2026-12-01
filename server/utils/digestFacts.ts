@@ -7,7 +7,7 @@ import { computeTrends, formatTrendLines, type TrendFinding } from '#shared/util
 import { fmtSodaOz, sodaTotals, type SodaTotals } from '#shared/utils/soda'
 import { LATE_CAFFEINE_HOUR, drinkTotals, hydrationOz, isSodaEntry, lateCaffeineMg, sodasOnly } from '#shared/utils/drinks'
 import { fmtWaterOz, waterTotals } from '#shared/utils/water'
-import { caffeineDayFact, intakeTargetsFor, proteinTargetDayFact, proteinTargetWeekFact, sodiumFibreFact, waterGoalDayFact, waterGoalWeekFact, type IntakeTargets } from '#shared/utils/intakeTargets'
+import { caffeineDayFact, dayUnderWayFact, intakeTargetsFor, proteinTargetDayFact, proteinTargetWeekFact, sodiumFibreFact, waterGoalDayFact, waterGoalWeekFact, type IntakeTargets } from '#shared/utils/intakeTargets'
 import type { LeanScan } from '#shared/utils/proteinTarget'
 import { bpGoal, bpLabel, bpWeekAverage, type BpReading, type BpWeek } from '#shared/utils/bloodPressure'
 import { TREND_LOOKBACK_DAYS, describeTrend, weighInsOf, weightTrend } from '#shared/utils/weightTrend'
@@ -292,7 +292,13 @@ export interface DigestFacts {
 
 // `rules` is the effective dosing schedule (standing + planned cycles) and `today` the
 // home-timezone date, both for the schedule check — see scheduleContext in protocolProse.ts.
-export async function dailyDigestFacts(db: D1Database, date: string, rules: ProtocolRule[], today: string): Promise<DigestFacts> {
+// `clock` is the home-timezone time (HH:MM) the recap is being written at. It matters only when
+// `date` is today (the dashboard's same-day regenerate): the day's intake and activity lines are
+// then running totals and say so, and the sheet opens with the hour (dayUnderWayFact). The cron
+// writes yesterday, a closed day, and none of this applies.
+export async function dailyDigestFacts(db: D1Database, date: string, rules: ProtocolRule[], today: string, clock?: string | null): Promise<DigestFacts> {
+  const openAt = clock && date >= today ? clock : null
+  const soFar = openAt ? ' so far' : ''
   const [journal, health, workouts, prev, baseJournal, baseHealth, labDates, estimates, trendJournal, targets] = await Promise.all([
     journalInRange(db, date, date),
     healthInRange(db, date, date),
@@ -325,7 +331,7 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   if (entry?.rhr != null) lines.push(`Resting HR: ${entry.rhr} bpm`)
   if (entry?.hrv != null) lines.push(`HRV: ${entry.hrv} ms`)
   if (h?.recovery_score != null) lines.push(`Whoop recovery: ${h.recovery_score}%`)
-  if (h?.strain != null) lines.push(`Whoop strain: ${roundTo(h.strain)}`)
+  if (h?.strain != null) lines.push(`Whoop strain${soFar}: ${roundTo(h.strain)}`)
   if (h?.sleep_total_min != null) {
     const stages = [
       h.sleep_deep_min != null ? `${fmtDuration(h.sleep_deep_min)} deep` : null,
@@ -339,11 +345,11 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   else lines.push('Doses logged: none')
 
   if (workouts.length) {
-    lines.push(`Workouts: ${workouts.map(w => `${w.workout_type ?? 'Workout'}${w.duration_min != null ? ` ${w.duration_min}min` : ''}${w.calories != null ? ` ${w.calories}kcal` : ''}${w.strain != null ? ` strain ${w.strain}` : ''}`).join('; ')}`)
+    lines.push(`Workouts${soFar}: ${workouts.map(w => `${w.workout_type ?? 'Workout'}${w.duration_min != null ? ` ${w.duration_min}min` : ''}${w.calories != null ? ` ${w.calories}kcal` : ''}${w.strain != null ? ` strain ${w.strain}` : ''}`).join('; ')}`)
   }
 
   const sodas = sodaSummary(journal)
-  if (sodas.count) lines.push(`Sodas: ${sodaLine(sodas)}`)
+  if (sodas.count) lines.push(`Sodas${soFar}: ${sodaLine(sodas)}`)
   const others = otherDrinksLine(journal)
   if (others) lines.push(`Other drinks (not sodas): ${others}`)
   const caffeine = caffeineLine(journal, estimates)
@@ -354,9 +360,10 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   const water = { count: pours.count, oz: hydrationOz(entry) }
   const sportsOz = drinkTotals(entry?.sodas).hydratingOz
   if (water.oz) {
-    lines.push(`Water: ${fmtWaterOz(water.oz)}${pours.count ? ` over ${pours.count} pour${pours.count === 1 ? '' : 's'}` : ''}${sportsOz ? ` (incl. ${sportsOz} oz of sports drink)` : ''}`)
+    lines.push(`Water${soFar}: ${fmtWaterOz(water.oz)}${pours.count ? ` over ${pours.count} pour${pours.count === 1 ? '' : 's'}` : ''}${sportsOz ? ` (incl. ${sportsOz} oz of sports drink)` : ''}`)
     // Only beside a water line: a day with none logged is unknown, and gets no goal to miss.
-    lines.push(waterGoalDayFact(targets, water.oz))
+    // On a day still under way the remainder is "to go", never "short".
+    lines.push(waterGoalDayFact(targets, water.oz, openAt))
   }
 
   // The meals as typed, then the day's total — a floor while any meal has no figures.
@@ -408,6 +415,10 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   // The gaps endpoint (server/api/journal/digest/gaps.get.ts) mirrors these signals in SQL so
   // "fill gaps" never offers a day this line would skip — change one, change both.
   const hasData = lines.length > 1 || doses.length > 0 || workouts.length > 0
+
+  // The hour, first on the sheet when the day is still under way — added after the hasData
+  // decision, like the schedule check below, so it never makes an empty day look worth a recap.
+  if (openAt) lines.unshift(dayUnderWayFact(openAt))
 
   // Planned vs logged, with the weekday already resolved — pushed after the hasData decision
   // because it says something even on an empty day.

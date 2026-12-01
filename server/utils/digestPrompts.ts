@@ -69,16 +69,30 @@ const STYLE_RULES = `Ground rules:
 - Formatting: light Markdown — **bold** the handful of numbers or findings that matter most, *italics* sparingly. No headings, no tables, no code blocks, no bullet lists (this renders inside a small speech bubble).
 - No greeting, no closing, no medical-advice disclaimers.`
 
+// A daily written on the day itself (the dashboard's regenerate) is a check-in on a day in
+// progress, not a recap of a finished one. The prompt used to carry only the date, so at 05:00
+// and at 17:00 alike the model closed the day's books: "water ended 8 oz short", "the Dr Pepper
+// was ~32 oz". The fact sheet's "Day still under way" line (dayUnderWayFact) carries the hour;
+// this is how to write from it.
+const UNDER_WAY_RULES = `This is a check-in on a day still in progress, not an end-of-day recap. The "Day still under way" line gives the hour it is being written at, and the lines marked "so far" are running totals.
+- Write about the day in the present tense, as of that hour. Anything that can still change — water, sodas, caffeine, meals, strain, training, doses not yet logged — is "so far" or "to go"; never say it "ended", "finished", "closed out" or "came up short", and never sum the day up as though it were over.
+- Read every running total against the hour. Early in the day a small water figure is just the hour, not a shortfall — say it is early and the water is still light, or leave it out. Late in the evening the same figure is worth a nudge. The "Water goal" line says how much is left to go; report that as what is left.
+- No workout yet is not a rest day, and no dinner logged yet is not a skipped meal, until the hour makes it so.
+- The night's and the morning's readings (sleep, recovery, resting HR, HRV, weight, blood pressure) are complete: lead with those, and treat the rest as the day unfolding.
+- Make the closing deal about the hours that are left today when there are hours left to use; only late in the evening should it look to tonight's sleep or tomorrow.`
+
 // `regimen` is the per-request context block (supplements, cycles, shots, dated notes).
-export function dailyDigestPrompt(date: string, facts: string, regimen: string, protocol: ProtocolData, goalStatements: ProtocolGoal[]): string {
-  return `You are writing a short daily recap for a personal health dashboard. The reader is the person these metrics belong to. ${readerContext(date, protocol, goalStatements)}${regimen ? `\n\n${regimen}` : ''}
+// `underWayAt` is the home-timezone clock (HH:MM) when `date` is today and still under way, else
+// null/omitted — see generateDigest.
+export function dailyDigestPrompt(date: string, facts: string, regimen: string, protocol: ProtocolData, goalStatements: ProtocolGoal[], underWayAt?: string | null): string {
+  return `You are writing a short daily ${underWayAt ? 'check-in' : 'recap'} for a personal health dashboard. The reader is the person these metrics belong to. ${readerContext(date, protocol, goalStatements)}${regimen ? `\n\n${regimen}` : ''}
 
 ${TICKER_VOICE}
 
-Recap for ${fmtDateFull(date)}:
+${underWayAt ? `Check-in for ${fmtDateFull(date)}, written at ${underWayAt} Chicago time with the day still under way` : `Recap for ${fmtDateFull(date)}`}:
 ${facts}
-
-Write 2-4 sentences highlighting what stands out about the day — an active planned cycle if one is running (name it, the day count, and how today reads against its goal and watch-list), notable vitals against the prior-7-day baseline, recovery/sleep quality, whether we trained, and protocol adherence as resolved by the "Schedule check" line: it already knows the weekday and states what was due, logged, missed, not due, or not yet logged, so take it as given rather than working out the weekday yourself. A compound listed as not due today is not a miss; one listed as not yet logged on a day still under way is open, not missed. If a "Sustained trends" section is present, weave in the most significant trend: these are precomputed multi-week shifts, and when one is measured against a protocol start date, state that timing relationship plainly (e.g. "I've been averaging X since Y began") — it is an observed association, so don't assert causation, but don't bury it either. Each change carries its age: prefer trends tied to the ongoing core protocol over ones anchored to an ancillary peptide stopped weeks ago, which by now rate a clause, not a headline. Be factual and specific. If it was an unremarkable day, say so briefly — a quiet day is a good day for a heart.
+${underWayAt ? `\n${UNDER_WAY_RULES}\n` : ''}
+Write 2-4 sentences highlighting what stands out about the day${underWayAt ? ' so far' : ''} — an active planned cycle if one is running (name it, the day count, and how today reads against its goal and watch-list), notable vitals against the prior-7-day baseline, recovery/sleep quality, whether we trained, and protocol adherence as resolved by the "Schedule check" line: it already knows the weekday and states what was due, logged, missed, not due, or not yet logged, so take it as given rather than working out the weekday yourself. A compound listed as not due today is not a miss; one listed as not yet logged on a day still under way is open, not missed. If a "Sustained trends" section is present, weave in the most significant trend: these are precomputed multi-week shifts, and when one is measured against a protocol start date, state that timing relationship plainly (e.g. "I've been averaging X since Y began") — it is an observed association, so don't assert causation, but don't bury it either. Each change carries its age: prefer trends tied to the ongoing core protocol over ones anchored to an ancillary peptide stopped weeks ago, which by now rate a clause, not a headline. Be factual and specific. If it was an unremarkable day, say so briefly — a quiet day is a good day for a heart.
 
 ${STYLE_RULES}`
 }
