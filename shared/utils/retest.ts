@@ -162,6 +162,12 @@ export function markersDue(draws: readonly RetestDraw[], plans: readonly Planned
   return out.sort((a, b) => a.due.localeCompare(b.due) || a.key.localeCompare(b.key))
 }
 
+/** How many markers are listed as due, how many of those are past their date, and how many no
+ * open plan covers — the home strip's line when nothing is booked (audit #44 item 67). */
+export function dueCounts(due: readonly MarkerDue[]): { due: number, overdue: number, unbooked: number } {
+  return { due: due.length, overdue: due.filter(d => d.inDays < 0).length, unbooked: due.filter(d => !d.planned).length }
+}
+
 /** The date to book for a set of due markers: the soonest due date, but never before tomorrow. */
 export function suggestedDrawDate(due: readonly MarkerDue[], today: string): string | null {
   const unbooked = due.filter(d => !d.planned)

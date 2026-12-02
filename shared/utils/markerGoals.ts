@@ -21,7 +21,7 @@
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
 import { shiftDays } from './dates.ts'
-import { firstCleanDay, readingTags, type Phlebotomy, type TransitionalWindow } from './hematocrit.ts'
+import { PHLEBOTOMY_EFFECT_DAYS, firstCleanDay, readingTags, transitionalFor, type Phlebotomy, type TransitionalWindow } from './hematocrit.ts'
 import { isCensored, type CaveatHorizon, type NotedDraw } from './labNotes.ts'
 
 export type GoalComparator = 'below' | 'at_most' | 'above' | 'at_least' | 'falling' | 'rising'
@@ -127,6 +127,58 @@ function holds(comparator: GoalComparator, value: number, target: number): boole
   }
 }
 
+/** Whether a draw of a marker on a day would be a clean read, and when the first one is. */
+export interface CleanRead {
+  /** The first day on or after the date on which a draw would be a clean read — the date itself
+   * when it already is one; null when no date can be named (see `blockedBy`). */
+  from: string | null
+  /** A medication that moves the marker and has no end date on file. Null otherwise. */
+  blockedBy: string | null
+  /** What stands in the way on the date itself, in words; none when it is a clean read. */
+  causes: string[]
+}
+
+/**
+ * The medication that moves a marker on `date`, as the dates on file say on `asOf`. Asked of
+ * the day itself this is caveatHorizon. Asked ahead, what is in force on `asOf` is read first:
+ * a medication with no end on file blocks every later day, and one whose dated span — a course
+ * and its tail — ends before `date` is taken at its word, though its schedule row is still
+ * open on that later day. Only a span that begins after `asOf` is read on the date itself.
+ */
+function medicationOn(date: string, asOf: string, evidence: GoalEvidence): CaveatHorizon | null {
+  const then = evidence.confoundedUntil?.(date) ?? null
+  if (asOf >= date) return then
+  const now = evidence.confoundedUntil?.(asOf) ?? null
+  if (now && (!now.until || now.until >= date)) return now
+  if (!then || then.until) return then
+  return now ? null : then
+}
+
+/**
+ * A draw of `marker` on `date`, read by the rules a verdict sets a reading aside by: a medication
+ * on the protocol that moves the marker, a turnover window, a recent phlebotomy. The verdict's
+ * own "first clean read" is this as of today; the planned-draw form asks it of the date being
+ * booked, from today (`asOf`; audit #44 item 67), so the two agree to the day.
+ */
+export function cleanReadOn(marker: string, date: string, evidence: GoalEvidence = {}, asOf: string = date): CleanRead {
+  const windows = evidence.windows ?? []
+  const phlebotomies = evidence.phlebotomies ?? []
+  // A medication that moves the marker on the day: until its dated span ends a draw is
+  // confounded, and with no end on file no date can be named at all.
+  const horizon = medicationOn(date, asOf, evidence)
+  const causes: string[] = []
+  if (horizon) causes.push(`${horizon.compound} moves this marker`)
+  for (const tag of readingTags(marker, date, windows, phlebotomies)) {
+    causes.push(tag.kind === 'transitional'
+      ? `red cells are still turning over after ${transitionalFor(date, windows)?.change ?? 'a dose change'}`
+      : `blood was taken out inside the last ${PHLEBOTOMY_EFFECT_DAYS} days`)
+  }
+  if (horizon && !horizon.until) return { from: null, blockedBy: horizon.compound, causes }
+  // Both rules have to be clear on the day: step past each until neither moves it.
+  const cleared = horizon?.until ? shiftDays(horizon.until, 1) : date
+  return { from: firstCleanDay(marker, cleared, windows, phlebotomies), blockedBy: null, causes }
+}
+
 /**
  * The goal's verdict as of `asOf`, read against `evidence` (see GoalEvidence; with none, only a
  * censored reading is set aside).
@@ -142,14 +194,11 @@ export function goalVerdict(goal: MarkerGoal, draws: readonly GoalDraw[], asOf: 
   const windows = evidence.windows ?? []
   const phlebotomies = evidence.phlebotomies ?? []
   const tagsOn = (date: string) => readingTags(goal.marker, date, windows, phlebotomies)
-  // A medication that moves the marker, as of today: until its dated span ends a new draw is
-  // confounded like the last, and with no end on file no date can be named at all.
+  // Whether a draw today would be a clean read, and when the first one is (cleanReadOn).
   const horizon = evidence.confoundedUntil?.(asOf) ?? null
-  const blockedBy = horizon && !horizon.until ? horizon.compound : null
-  const cleared = horizon?.until ? shiftDays(horizon.until, 1) : asOf
-  // Both rules have to be clear on the day: step past each until neither moves it.
-  const clean = firstCleanDay(goal.marker, cleared, windows, phlebotomies)
-  const cleanFrom = !blockedBy && clean > asOf ? clean : null
+  const read = cleanReadOn(goal.marker, asOf, evidence)
+  const blockedBy = read.blockedBy
+  const cleanFrom = read.from != null && read.from > asOf ? read.from : null
   const waitNote = cleanFrom ? ` — next clean read from ${cleanFrom}` : blockedBy ? ` — no clean read while ${blockedBy} is on the protocol` : ''
 
   const readings = goalReadings(goal, draws, asOf)

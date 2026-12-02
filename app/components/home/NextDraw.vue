@@ -1,6 +1,6 @@
 <template>
-  <!-- Hidden outright when nothing is planned and the viewer can't plan one. -->
-  <div v-if="next || isOwner">
+  <!-- Hidden outright when nothing is planned, nothing is due and the viewer can't plan one. -->
+  <div v-if="next || isOwner || dueRows.length">
     <TuiHeader
       label="NEXT DRAW"
       fill
@@ -54,6 +54,53 @@
       </div>
     </template>
 
+    <!-- Nothing booked, but retest clocks have run down (audit #44 item 67): how many markers
+         are due and how many of those are past their date, the soonest few by name. -->
+    <template v-else-if="dueRows.length">
+      <div
+        class="flex items-baseline gap-2 mt-2.5 min-w-0"
+        data-due-summary
+      >
+        <span
+          class="num-display text-figure leading-none"
+          :class="counts.overdue ? 'text-warn' : 'text-hi'"
+        >{{ counts.due }}</span>
+        <span class="text-label text-muted">due</span>
+        <span
+          v-if="counts.overdue"
+          class="text-label text-warn"
+        >· {{ counts.overdue }} overdue</span>
+      </div>
+      <div class="flex flex-col gap-1 mt-2 text-small">
+        <div
+          v-for="d in dueRows"
+          :key="d.key"
+          class="flex gap-2.5 min-w-0"
+        >
+          <span class="text-ghost shrink-0">├</span>
+          <span class="text-body truncate">{{ d.label }}</span>
+          <span
+            class="ml-auto shrink-0 text-meta"
+            :class="d.class"
+          >{{ d.when }}</span>
+        </div>
+        <div
+          v-if="dueMore"
+          class="flex gap-2.5 min-w-0"
+        >
+          <span class="text-ghost shrink-0">├</span>
+          <span class="text-muted">+{{ dueMore }} more</span>
+        </div>
+        <div class="flex gap-2.5 min-w-0">
+          <span class="text-ghost shrink-0">└</span>
+          <span class="text-muted truncate">no draw planned · <NuxtLink
+            to="/labs#planned"
+            class="text-accent hover:text-accent-hover"
+          >{{ isOwner ? 'plan one →' : 'details →' }}</NuxtLink></span>
+        </div>
+      </div>
+    </template>
+
     <p
       v-else
       class="mt-2.5 text-small text-muted"
@@ -69,18 +116,30 @@
 
 <script setup lang="ts">
 import type { PlannedDraw } from '#shared/utils/plannedDraws'
-import { activePrep, drawLabel, nextPlannedDraw, purposeLines } from '#shared/utils/plannedDraws'
+import { activePrep, drawLabel, nextPlannedDraw, plannedDrawStates, purposeLines } from '#shared/utils/plannedDraws'
+import { courseRetests } from '#shared/utils/accutane'
+import type { Cycle } from '#shared/utils/cycles'
 import { diffDays } from '#shared/utils/dates'
+import { isEstradiolKey } from '#shared/utils/estradiol'
+import { RETEST_RULES, dueCounts, markersDue, type RetestDraw } from '#shared/utils/retest'
+import { BIOMARKERS } from '~/data/biomarkers'
 
 // The home strip's NEXT DRAW block: the soonest open plan as a countdown, the questions it is
 // meant to answer, the prep in force today, and one line of context. Three states — booked
-// ahead, draw day, past its date with no results — and an owner-only "plan one" when empty.
-const props = defineProps<{
+// ahead, draw day, past its date with no results. With nothing booked it counts the markers
+// whose retest clock has run down (item 67), and with none of those either it is an
+// owner-only "plan one".
+const props = withDefaults(defineProps<{
   plans: PlannedDraw[]
   /** Every draw on file, oldest first. */
   drawDates: string[]
   isOwner: boolean
-}>()
+  /** The blood draws with their markers and the cycles, for the retest clocks; none → no due count. */
+  draws?: RetestDraw[]
+  cycles?: Cycle[]
+  /** The markers the owner is not tracking (the profile's `retest_untracked`, parsed). */
+  untracked?: ReadonlySet<string>
+}>(), { draws: () => [], cycles: () => [], untracked: () => new Set<string>() })
 
 const today = useToday()
 
@@ -105,6 +164,25 @@ const prepLine = computed(() => {
   const active = activePrep(s.plan, today.value)
   return active.length ? `prep now: ${active.map(r => r.short).join(' · ')}` : null
 })
+
+// --- nothing booked: the markers due ---
+// The same list /labs shows under its next draw: the cadences, a course's own dates in their
+// place, and nothing for a marker that is not tracked. Only read when no plan is open.
+const DUE_ROWS = 3
+const due = computed(() => {
+  if (next.value || !props.draws.length) return []
+  const states = plannedDrawStates(props.plans, props.drawDates, today.value)
+  const overrides = courseRetests(props.cycles, props.draws, states.map(s => ({ date: s.plan.date, status: s.status })), today.value)
+  return markersDue(props.draws, props.plans, today.value, RETEST_RULES, undefined, { overrides, untracked: props.untracked })
+})
+const counts = computed(() => dueCounts(due.value))
+const dueRows = computed(() => due.value.slice(0, DUE_ROWS).map(d => ({
+  key: d.key,
+  label: isEstradiolKey(d.key) ? 'Estradiol' : BIOMARKERS[d.key]?.label ?? d.key,
+  when: d.inDays < 0 ? `${-d.inDays} d overdue` : d.inDays === 0 ? 'due today' : `due in ${d.inDays} d`,
+  class: d.inDays < 0 ? 'text-warn' : 'text-muted'
+})))
+const dueMore = computed(() => Math.max(0, due.value.length - DUE_ROWS))
 
 const foot = computed(() => {
   const s = next.value

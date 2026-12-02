@@ -213,6 +213,57 @@
       </button>
     </div>
 
+    <!-- The goals still waiting on a draw (audit #44 item 67): per gated cycle, how many are
+         not met yet and the first day a draw reads every one of them cleanly — a turnover
+         window, or a course that moves a marker, has to clear first. The owner's "book the
+         deciding draw" opens the form on that day with one question per goal. -->
+    <div
+      v-if="deciding.length"
+      class="mt-3"
+      data-deciding
+    >
+      <p class="tui-label text-micro">
+        goals waiting on a draw
+      </p>
+      <div class="flex flex-col gap-0.5 mt-1 text-small">
+        <div
+          v-for="(d, i) in deciding"
+          :key="d.key"
+          class="flex gap-2.5 min-w-0 flex-wrap"
+        >
+          <span class="text-ghost shrink-0">{{ i === deciding.length - 1 ? '└' : '├' }}</span>
+          <span class="text-hi">{{ d.name }}</span>
+          <span class="text-muted min-w-0">{{ d.text }}</span>
+          <span
+            class="ml-auto shrink-0"
+            :class="d.chip.class"
+          >{{ d.chip.text }}</span>
+        </div>
+      </div>
+      <template
+        v-for="d in deciding"
+        :key="d.key"
+      >
+        <p
+          v-for="n in d.notes"
+          :key="n"
+          class="mt-1 text-meta text-warn"
+          data-deciding-note
+        >
+          {{ n }}
+        </p>
+        <button
+          v-if="isOwner && d.bookable"
+          type="button"
+          class="mt-1.5 mr-4 text-label text-accent hover:text-accent-hover cursor-pointer"
+          data-book-deciding
+          @click="bookDeciding(d.draw)"
+        >
+          + book the deciding draw{{ deciding.filter(o => o.bookable).length > 1 ? ` for ${d.name}` : '' }} →
+        </button>
+      </template>
+    </div>
+
     <!-- Which markers run a retest clock at all (audit #44 item 65). A marker that was drawn
          once and is not being followed nagged for good; switched off, it is never listed as due,
          carried into "book these", or put on the calendar. Owner only to change; stored on the
@@ -320,7 +371,9 @@
 import type { PlannedDraw, PlannedDrawState, PrepReminder } from '#shared/utils/plannedDraws'
 import { countdownLabel, drawLabel, nextOpen, plannedDrawStates, prepReminders, purposeLines } from '#shared/utils/plannedDraws'
 import { cycleCheckpoints } from '#shared/utils/cycles'
-import { diffDays } from '#shared/utils/dates'
+import { diffDays, shiftDays } from '#shared/utils/dates'
+import { decidingDraws, type DecidingDraw } from '#shared/utils/goalDraws'
+import { goalLabel } from '#shared/utils/markerGoals'
 import { fmtMarkerValue } from '#shared/utils/markerValue'
 import { courseRetests } from '#shared/utils/accutane'
 import { isEstradiolKey } from '#shared/utils/estradiol'
@@ -455,6 +508,55 @@ const courseNotes = computed(() => {
   }
   return [...by.values()].map(n => ({ ...n, labels: n.labels.join(', ') }))
 })
+
+// --- goals waiting on a draw (audit #44 item 67) ---
+// A plan counts as the deciding draw when its date reads every waiting goal cleanly — the
+// form cannot know which markers a panel holds, the same assumption the due list's "booked" makes.
+const { goals, draws: goalDraws, evidenceFor } = useGoalEvidence()
+const dayLabel = (d: string) => formatDate(d, d.slice(0, 4) === today.value.slice(0, 4) ? 'monthDay' : 'short')
+const deciding = computed(() => decidingDraws(goals.value, cycles.value, goalDraws.value, props.plans, today.value, evidenceFor.value).map((d) => {
+  const unmet = d.waiting.length + d.blocked.length
+  const labels = [...d.waiting, ...d.blocked].map(v => goalLabel(v.goal, BIOMARKERS[v.goal.marker]))
+  const chip = d.planned
+    ? { text: `booked ${dayLabel(d.planned.date)}`, class: d.late ? 'text-warn' : 'text-accent' }
+    : d.date == null
+      ? { text: 'no clean read yet', class: 'text-warn' }
+      : d.date === today.value
+        ? { text: 'a draw from today decides', class: d.late ? 'text-warn' : 'text-muted' }
+        : { text: `first clean read ${dayLabel(d.date)}`, class: d.late ? 'text-warn' : 'text-muted' }
+  const notes: string[] = []
+  if (d.late && d.deadline) {
+    notes.push(d.deadline.what === 'cycle'
+      ? `${d.cycle?.name ?? 'The cycle'}: that is not before it starts on ${dayLabel(d.deadline.date)}.`
+      : `${d.cycle?.name ?? 'Standing goals'}: that is after a goal's ${dayLabel(d.deadline.date)} date.`)
+  }
+  for (const v of d.blocked) notes.push(`${goalLabel(v.goal, BIOMARKERS[v.goal.marker])}: no clean read while ${v.blockedBy} is on the protocol.`)
+  if (d.waiting.length && d.date == null) notes.push(`${d.cycle?.name ?? 'Standing goals'}: no day on file reads every waiting goal cleanly.`)
+  return {
+    key: d.cycle?.id ?? 0,
+    name: d.cycle?.name ?? 'Standing goals',
+    text: `${unmet} of ${d.total} ${d.total === 1 ? 'goal' : 'goals'} not met yet: ${labels.join(', ')}`,
+    chip,
+    notes,
+    bookable: !d.planned && d.date != null,
+    draw: d
+  }
+}))
+
+function bookDeciding(d: DecidingDraw) {
+  if (!d.date) return
+  const tomorrow = shiftDays(today.value, 1)
+  const categories = [...new Set(d.waiting.map(v => BIOMARKERS[v.goal.marker]?.category).filter(Boolean))] as Array<keyof typeof CATEGORY_LABELS>
+  modal.value?.open(undefined, {
+    date: d.date > tomorrow ? d.date : tomorrow,
+    panel: categories.map(c => CATEGORY_LABELS[c]).join(' + '),
+    purpose: d.waiting.map((v) => {
+      const meta = BIOMARKERS[v.goal.marker]
+      const last = v.latest ? `last ${fmtMarkerValue(v.latest.value)}${meta?.unit ? ` ${meta.unit}` : ''} on ${formatDate(v.latest.date, 'monthDay')}` : 'no reading yet'
+      return `${goalLabel(v.goal, meta)}: ${last}`
+    }).join('\n')
+  })
+}
 
 // --- which markers are tracked ---
 // One switch per ruled marker; estradiol's two assays run one clock, so they share one.

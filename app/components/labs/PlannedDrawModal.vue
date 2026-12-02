@@ -68,6 +68,44 @@
           </p>
         </div>
 
+        <!-- What a draw on this date means for the marker goals (audit #44 item 67): a reading
+             inside a turnover window, or on a medication that moves the marker, decides nothing
+             — and takes the place of the reading a verdict rested on. Said here, before the
+             date is booked; it never blocks the save (the form cannot tell which markers the
+             panel reads, and a course's required labs are drawn mid-course on purpose). -->
+        <div
+          v-if="goalRows.length"
+          class="px-3 py-2.5 border border-line-soft bg-inset text-small leading-[1.7]"
+          data-goal-lines
+        >
+          <p class="text-label text-muted uppercase tracking-[0.12em]">
+            Goals this draw bears on
+          </p>
+          <p
+            v-for="row in goalRows"
+            :key="row.id"
+            :class="row.warn ? 'text-warn' : 'text-dim'"
+            :data-goal-line="row.warn ? 'warn' : 'ok'"
+          >
+            {{ row.text }}
+          </p>
+          <p
+            v-if="goalRows.some(r => r.warn)"
+            class="text-meta text-muted mt-1"
+          >
+            A line applies only if this draw reads that marker.
+          </p>
+          <button
+            v-if="goalCleanDate"
+            type="button"
+            class="mt-1 text-label text-accent hover:text-accent-hover cursor-pointer"
+            data-goal-move
+            @click="form.date = goalCleanDate"
+          >
+            move the draw to {{ formatDate(goalCleanDate, 'long') }} →
+          </button>
+        </div>
+
         <UCheckbox
           v-model="form.fasting"
           label="Fasting draw"
@@ -146,6 +184,9 @@ import type { PlannedDraw } from '#shared/utils/plannedDraws'
 import { KNOWN_LABS } from '#shared/utils/plannedDraws'
 import { diffDays } from '#shared/utils/dates'
 import { TIMING_CAVEAT, plannedTimingRows, usualDrawDates } from '#shared/utils/drawTimingView'
+import { goalDrawCleanDate, goalDrawLines, goalDrawText, goalDrawWarns } from '#shared/utils/goalDraws'
+import { goalLabel } from '#shared/utils/markerGoals'
+import { BIOMARKERS } from '~/data/biomarkers'
 
 // The add/edit form for a planned draw (see shared/utils/plannedDraws.ts). Mounted by the /labs
 // planned-draws section; the cycle dossier may open it straight into a checkpoint window.
@@ -226,6 +267,22 @@ const timingRows = computed(() => (form.date && open.value
 const usualDates = computed(() => (timingRows.value.some(r => r.match === 'earlier' || r.match === 'later')
   ? usualDrawDates(protocolRules.value, journalData.value ?? [], props.drawDates, form.date)
   : []))
+
+// The marker goals against the date being booked (item 67): each goal still in play that a
+// draw that day bears on, by the rules its verdict uses. Nothing for a plan already fulfilled
+// — its draw is on file and has its verdict.
+const { goals, draws: goalDraws, evidenceFor } = useGoalEvidence()
+const goalLines = computed(() => (form.date && open.value && !form.labs_date
+  ? goalDrawLines(form.date, goals.value, props.cycles, goalDraws.value, today.value, evidenceFor.value)
+  : []))
+const goalDay = (d: string) => formatDate(d, d.slice(0, 4) === today.value.slice(0, 4) ? 'monthDay' : 'short')
+const goalRows = computed(() => goalLines.value.map(l => ({
+  id: l.goal.id,
+  warn: goalDrawWarns(l),
+  text: goalDrawText(l, goalLabel(l.goal, BIOMARKERS[l.goal.marker]), goalDay)
+})))
+/** The day that clears every too-early line, offered as one click. */
+const goalCleanDate = computed(() => goalDrawCleanDate(goalLines.value))
 
 function checkpointFor(value: string) {
   if (value === NO_CHECKPOINT) return null

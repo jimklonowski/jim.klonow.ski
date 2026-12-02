@@ -242,6 +242,9 @@
         :plans="plannedDraws"
         :draw-dates="drawDates"
         :is-owner="isOwner"
+        :draws="draws"
+        :cycles="cycles"
+        :untracked="untracked"
       />
     </section>
 
@@ -549,6 +552,11 @@ const plannedDraws = computed(() => plannedData?.data.value ?? [])
 // The standing meds: the mane's streak counts them once finasteride is no longer logged.
 const protocolData = hasSession ? useProtocol() : null
 const drawDates = computed(() => draws.value.map(d => d.date))
+// Which markers run a retest clock is a profile setting every signed-in role is sent (audit
+// #44 item 65); NEXT DRAW counts the due ones when nothing is booked (item 67). The doctor's
+// home loads no profile otherwise, so it is read here — unawaited, under the shared key.
+const settingsProfile = profile ?? (hasSession ? useProfile() : null)
+const untracked = computed(() => parseUntracked(settingsProfile?.data.value?.retest_untracked))
 
 // Reactive: the overnight PWA used to keep yesterday as today until a reload.
 const today = useToday()
