@@ -18,32 +18,50 @@ allowBuilds:
 catalog:
   vue: &vue 3.5.46
 
-minimumReleaseAgeExclude:
-  - '@nuxt/kit@4.7.1'
-  - '@nuxt/nitro-server@4.7.1'
-  - '@nuxt/nitro-v3-server@4.7.1'
-  - '@nuxt/schema@4.7.1'
-  - '@nuxt/vite-builder@4.7.1'
-  - '@nuxt/vite-server@4.7.1'
-  - nuxt@4.7.1
-
 overrides:
-  # Nuxt UI declares its ~20 @tiptap/* peers as required, so pnpm auto-installs them (this app
-  # never renders an editor). They were pinned at 3.26.1 when first added, but extension-list is
-  # a plain dependency of starter-kit and floated to 3.31, and tiptap's peers are exact pins.
-  # Nuxt 4.5 never pre-bundled tiptap; Nuxt 4.6's eager Vite optimizer does, and the mismatch
-  # ("getPreviousBlockSibling is not exported by @tiptap/core") crashes the optimizer so that
-  # `nuxt dev` server-renders but never hydrates. Holding extension-list at the rest of the
-  # tree's version is the one-line fix; dedupe/update can't reach auto-installed peers.
-  '@tiptap/extension-list': 3.26.1
+  # Nuxt UI lists its editor's 17 @tiptap/* packages as hard dependencies. No page here renders
+  # an editor, so they are dropped ('-' removes a dependency; pnpm has no wildcard for it). If a
+  # Nuxt UI update adds another one, 'tiptap' shows up in pnpm-lock.yaml again: add it here.
+  '@nuxt/ui>@tiptap/pm': '-'
+  '@nuxt/ui>@tiptap/core': '-'
+  '@nuxt/ui>@tiptap/vue-3': '-'
+  '@nuxt/ui>@tiptap/markdown': '-'
+  '@nuxt/ui>@tiptap/suggestion': '-'
+  '@nuxt/ui>@tiptap/starter-kit': '-'
+  '@nuxt/ui>@tiptap/extension-code': '-'
+  '@nuxt/ui>@tiptap/extension-image': '-'
+  '@nuxt/ui>@tiptap/extension-mention': '-'
+  '@nuxt/ui>@tiptap/extension-node-range': '-'
+  '@nuxt/ui>@tiptap/extension-bubble-menu': '-'
+  '@nuxt/ui>@tiptap/extension-drag-handle': '-'
+  '@nuxt/ui>@tiptap/extension-placeholder': '-'
+  '@nuxt/ui>@tiptap/extension-collaboration': '-'
+  '@nuxt/ui>@tiptap/extension-floating-menu': '-'
+  '@nuxt/ui>@tiptap/extension-horizontal-rule': '-'
+  '@nuxt/ui>@tiptap/extension-drag-handle-vue-3': '-'
+
+  # Unused optional Nuxt UI peer dependency.
+  # Application Markdown rendering is handled by Comark.
+  '@nuxt/ui>@nuxt/content': '-'
+
+  # Security. Each line covers only the vulnerable range, so it stops applying by itself once
+  # the dependent asks for a fixed version; delete it when 'pnpm audit' stays clean without it.
+  #   ws        - miniflare (wrangler) pins 8.21.0 exactly
+  #   minimatch - typescript-eslint and readdir-glob ask for ^10, which has no fixed release
+  #   tar       - @mapbox/node-pre-gyp (nitro's file tracer) asks for ^7, which has no fixed release
+  'ws@>=8.0.0 <8.23.0': 8.23.1
+  'minimatch@>=7.0.0 <11.0.8': 11.0.10
+  '@mapbox/node-pre-gyp>tar': 8.0.2
+
+  # One copy of each
   tslib: 2.8.1
-  vue: 3.5.46
-  '@vue/shared': 3.5.46
-  '@vue/reactivity': 3.5.46
-  '@vue/runtime-core': 3.5.46
-  '@vue/runtime-dom': 3.5.46
-  '@vue/server-renderer': 3.5.46
-  '@vue/compiler-core': 3.5.46
-  '@vue/compiler-dom': 3.5.46
-  '@vue/compiler-sfc': 3.5.46
-  '@vue/compiler-ssr': 3.5.46
+  vue: *vue
+  '@vue/shared': *vue
+  '@vue/reactivity': *vue
+  '@vue/runtime-core': *vue
+  '@vue/runtime-dom': *vue
+  '@vue/server-renderer': *vue
+  '@vue/compiler-core': *vue
+  '@vue/compiler-dom': *vue
+  '@vue/compiler-sfc': *vue
+  '@vue/compiler-ssr': *vue
