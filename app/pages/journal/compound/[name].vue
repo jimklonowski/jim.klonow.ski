@@ -212,6 +212,64 @@
             ⚠ {{ info.caution }}
           </p>
         </div>
+
+        <!-- The compound's own photo record (audit #44 item 69): for a hair-loss medication
+             the hairline and the crown, the frame from before it started beside the newest.
+             Photos are the doctor's blind spot (the list refuses that role): none there. -->
+        <div
+          v-if="photoRegions && framePairs.some(p => p.latest)"
+          data-compound-photos
+        >
+          <TuiHeader
+            :label="photoRegions.label"
+            :dashes="12"
+          >
+            <NuxtLink
+              to="/journal/photos"
+              class="text-label text-muted hover:text-accent normal-case"
+            >all photos →</NuxtLink>
+          </TuiHeader>
+          <div class="mt-2.5 space-y-3">
+            <figure
+              v-for="p in framePairs"
+              :key="p.category"
+              class="min-w-0"
+              data-compound-pair
+            >
+              <div
+                v-if="p.frames.length"
+                class="grid grid-cols-2 gap-1.5"
+              >
+                <NuxtLink
+                  v-for="f in p.frames"
+                  :key="f.id"
+                  :to="`/journal/${f.date}`"
+                  class="relative block aspect-square overflow-hidden border border-line-soft hover:border-line-accent transition-colors"
+                  :aria-label="`${photoCategoryLabel(p.category)} photo from ${formatDate(f.date)}`"
+                >
+                  <img
+                    :src="f.thumbUrl ?? f.url"
+                    alt=""
+                    loading="lazy"
+                    class="w-full h-full object-cover"
+                    :style="photoFrameStyle(f)"
+                  >
+                  <span class="absolute left-1 bottom-1 px-1 bg-bg/80 text-label tabular-nums text-dim">{{ formatDateTerse(f.date) }}</span>
+                </NuxtLink>
+              </div>
+              <figcaption class="mt-1 text-meta text-muted">
+                <span class="text-label uppercase tracking-[0.08em] text-dim">{{ photoCategoryLabel(p.category) }}</span>
+                · {{ p.caption }}
+              </figcaption>
+            </figure>
+          </div>
+          <p
+            v-if="compoundSince"
+            class="mt-2 text-meta text-faint leading-[1.6]"
+          >
+            On the protocol since {{ formatDate(compoundSince) }}. A baseline is the last frame on or before that day.
+          </p>
+        </div>
       </section>
 
       <section class="bg-bg px-4 sm:px-6 py-4 space-y-4 min-w-0">
@@ -354,6 +412,8 @@ import { getCompoundInfo, GENERAL_DISCLAIMER } from '~/data/compoundInfo'
 import { calcUnits, convertUnitFor, iuEquivalentLabel } from '#shared/utils/peptideCalc'
 import type { DoseUnit } from '#shared/types/journal'
 import { pgxHeading, pgxNotesForCompound } from '#shared/utils/pgx'
+import { photoCategoryLabel } from '#shared/utils/photoCategories'
+import { compoundPhotoRegions, photoPairs } from '#shared/utils/photoRecord'
 import { PK_MODELS, exposureSeries, pkDosesFor } from '#shared/utils/pk'
 
 const route = useRoute()
@@ -465,6 +525,33 @@ const dosingLine = computed(() => {
   const d = info.value?.dosing
   if (!d) return ''
   return [d.range, d.frequency, d.timing, d.notes].filter(Boolean).join(' · ')
+})
+
+// --- The compound's photo record (audit #44 item 69) ---
+// Only a compound whose effect is read off photos has one (shared/utils/photoRecord.ts), and
+// only the roles the photo list answers: it refuses the doctor, so that view asks nothing.
+const photoRegions = computed(() => compoundPhotoRegions(compoundName.value))
+const photosRes = photoRegions.value && isFullAccessRole(role.value) ? usePhotoEntries() : null
+const { rules: protocolRules, standing: protocolStanding } = useProtocol()
+/** The first day on the protocol or in the dose log, whichever is earlier; null for neither. */
+const compoundSince = computed(() => {
+  const dates = [...protocolRules.value, ...protocolStanding.value].filter(s => s.compound === compoundName.value).map(s => s.from)
+  const firstDose = onDays.value[0]?.date
+  if (firstDose) dates.push(firstDose)
+  return dates.sort()[0] ?? null
+})
+const framePairs = computed(() => {
+  const regions = photoRegions.value
+  if (!regions || !photosRes) return []
+  return photoPairs(photosRes.data.value ?? [], regions.categories, compoundSince.value).map((p) => {
+    const frames = [p.before, p.latest].filter(f => f != null)
+    const caption = !p.latest
+      ? 'not shot'
+      : !p.before
+          ? 'one frame on file'
+          : `${p.baseline ? 'baseline' : 'earliest on file'} → latest · ${p.daysApart} d apart · ${p.count} on file`
+    return { ...p, frames, caption }
+  })
 })
 
 // --- Vitals correlation ---

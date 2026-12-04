@@ -662,6 +662,16 @@
               cols="grid-cols-2"
               class="mb-2"
             />
+            <!-- Today only: how old the set the default steered away from is (item 69). -->
+            <JournalPhotoSetRecency
+              v-if="dateParam === photoToday"
+              class="mb-2"
+              :photos="photosData ?? []"
+              :today="photoToday"
+              :default-set="defaultSet"
+              :set="set"
+              @pick="set = $event"
+            />
             <TuiTabs
               v-model="uploadCategory"
               :items="uploadTabs"
@@ -1037,7 +1047,8 @@ function photosFor(category: PhotoCategory) {
   return dayPhotos.value.filter(p => p.category === category)
 }
 
-const { set, categories: setCategories, setTabs } = await usePhotoSet(() => dateParam.value)
+const { set, defaultSet, categories: setCategories, setTabs } = await usePhotoSet(() => dateParam.value)
+const photoToday = useToday()
 const uploadTabs = computed(() => setCategories.value.map(c => ({ label: photoCategoryLabel(c), value: c })))
 const uploadCols = computed(() => setCategories.value.length > 6 ? 'grid-cols-2 md:grid-cols-4 lg:grid-cols-2' : 'grid-cols-3 md:grid-cols-6 lg:grid-cols-3')
 /** The set's slots in shooting order, then any bucket this day has a photo in outside the set. */

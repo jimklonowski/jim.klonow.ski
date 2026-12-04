@@ -46,6 +46,15 @@
         :items="setTabs"
         cols="grid-cols-2"
       />
+      <!-- The set the default steered away from: how old its record is (item 69). -->
+      <JournalPhotoSetRecency
+        class="mt-2"
+        :photos="photosData ?? []"
+        :today="today"
+        :default-set="defaultSet"
+        :set="set"
+        @pick="set = $event"
+      />
     </div>
 
     <!-- Add Photos (bulk backfill — no need to visit a day's journal entry) -->
@@ -568,7 +577,7 @@ const { data: photosData, refresh, error } = await usePhotoEntries()
 const { isOwner } = await useAuth()
 // Reactive (useToday): the overnight PWA used to keep yesterday as today until a reload.
 const today = useToday()
-const { set, categories: setCategories, setTabs } = await usePhotoSet(today)
+const { set, defaultSet, categories: setCategories, setTabs } = await usePhotoSet(today)
 const setLabel = computed(() => photoSet(set.value).label)
 // Weigh-ins for the timelapse caption. The journal list is usually cached already.
 const { data: journalData } = await useJournalEntries()
@@ -923,9 +932,10 @@ async function saveEdit() {
   if (editingPhoto.value) await runSaveEdit(editingPhoto.value)
 }
 
-function isReframed(photo: ProgressPhoto) {
-  return photo.frameOffsetX !== 0 || photo.frameOffsetY !== 0 || photo.frameScale !== 1
-}
+// The framing rules live in ~/utils/photoFrame, shared with the compound dossier's frames.
+const isReframed = isPhotoReframed
+const frameTransform = photoFrameTransform
+const frameStyle = photoFrameStyle
 
 function menuItemsFor(photo: ProgressPhoto) {
   const reframeGroup = [{
@@ -958,19 +968,7 @@ function menuItemsFor(photo: ProgressPhoto) {
 
 // --- Reframing (manual pan/zoom to line up consistent framing across photos) ---
 // Stored as a percent offset + scale on the photo row and applied as a CSS transform
-// wherever it renders - non-destructive, the original pixels are untouched.
-// Always returns the same key set so the style binding stays assignable to
-// `Record<string, string>` (PhotoCompareSlider's before/after style props).
-// The flip goes last so it mirrors about the image's own centre, after the pan: dragging right
-// in the reframe tool still moves a flipped photo right.
-function frameTransform(offsetX: number, offsetY: number, scale: number, flip: boolean) {
-  return `translate(${offsetX}%, ${offsetY}%) scale(${scale})${flip ? ' scaleX(-1)' : ''}`
-}
-
-function frameStyle(photo: ProgressPhoto | null): Record<string, string> {
-  if (!photo || (!isReframed(photo) && !photo.frameFlip)) return { transform: 'none' }
-  return { transform: frameTransform(photo.frameOffsetX, photo.frameOffsetY, photo.frameScale, photo.frameFlip) }
-}
+// wherever it renders (~/utils/photoFrame) - non-destructive, the original pixels are untouched.
 
 const reframingPhoto = ref<ProgressPhoto | null>(null)
 const reframeForm = reactive({ offsetX: 0, offsetY: 0, scale: 1 })

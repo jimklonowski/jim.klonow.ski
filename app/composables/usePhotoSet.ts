@@ -23,5 +23,5 @@ export async function usePhotoSet(date: MaybeRefOrGetter<string>) {
   /** TuiTabs items for the set picker. */
   const setTabs = PHOTO_SETS.map(s => ({ label: s.label, value: s.key, count: s.categories.length }))
 
-  return { set, categories, hint, setTabs }
+  return { set, defaultSet, categories, hint, setTabs }
 }
