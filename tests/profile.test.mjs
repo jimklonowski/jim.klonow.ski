@@ -26,7 +26,7 @@ test('the tracker settings are exactly the water and food ones', () => {
 // Audit #44 item 65: which markers run no retest clock. Every role reads it — the doctor's
 // report must list the same retests the owner's does — and it is not a fact for the card.
 test('the untracked-markers setting reaches every role, and is a list of marker keys', () => {
-  assert.deepEqual(PROFILE_FIELDS.filter(f => f.setting).map(f => f.key), ['retest_untracked'])
+  assert.deepEqual(PROFILE_FIELDS.filter(f => f.setting).map(f => f.key), ['retest_untracked', 'dexa_rescan_weeks'])
   for (const role of ['owner', 'friend', 'demo', 'doctor', null]) assert.ok(profileFieldsFor(role).some(f => f.key === 'retest_untracked'), String(role))
   // A list of marker keys and nothing else (the server holds a saved value to the pattern).
   const field = PROFILE_FIELDS.find(f => f.key === 'retest_untracked')

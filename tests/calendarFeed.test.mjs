@@ -2,7 +2,7 @@
 // become events, with what titles and alarms, and that the iCalendar text is well formed.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { calendarEvents, escapeIcsText, foldIcsLine, renderIcs } from '../shared/utils/calendarFeed.ts'
+import { GOAL_LEAD_ALARM, calendarEvents, escapeIcsText, foldIcsLine, renderIcs } from '../shared/utils/calendarFeed.ts'
 
 const TODAY = '2026-11-09'
 const plan = (id, date, over = {}) => ({ id, date, lab: 'Quest', panel: 'CBC + lipids', fasting: true, purpose: 'Is Hct under 52?\nLipids on the course', cycle_id: null, checkpoint_key: null, labs_date: null, created_at: '2026-11-01T00:00:00Z', ...over })
@@ -201,4 +201,100 @@ test('a marker that is not tracked gets no retest event', () => {
   assert.ok(byUid(calendarEvents(inputs, TODAY, 'x.test'))['retest-hematocrit@x.test'])
   assert.ok(!byUid(calendarEvents({ ...inputs, untracked: new Set(['hematocrit']) }, TODAY, 'x.test'))['retest-hematocrit@x.test'])
   assert.ok(byUid(calendarEvents({ ...inputs, untracked: new Set(['ldl']) }, TODAY, 'x.test'))['retest-hematocrit@x.test'])
+})
+
+// --- audit #44 item 68: marker goals and the DEXA rescan clock. Made-up figures throughout. ---
+
+const goal = (id, over = {}) => ({ id, marker: 'hematocrit', comparator: 'below', target: 50, by_date: null, cycle_id: null, stated: '2026-10-23', note: null, created_at: 'x', ...over })
+// A dose cut whose turnover window closes Feb 20, and a medication with no end date that moves LDL.
+const goalEvidence = marker => ({
+  windows: [{ from: '2026-10-24', to: '2027-02-20', change: 'T 100→75 mg' }],
+  phlebotomies: [],
+  confoundedBy: () => null,
+  confoundedUntil: date => (marker === 'ldl' && date >= '2026-11-07' ? { compound: 'Somedrug', until: null, open: true } : null)
+})
+const goalDraws = [{ date: '2026-10-17', markers: { hematocrit: 51, estradiol: 40, ldl: 120, hdl: 50 } }]
+const GOALS = [
+  goal(1, { cycle_id: 7 }),
+  goal(2, { marker: 'estradiol', target: 30, by_date: '2027-03-01' }),
+  goal(3, { marker: 'ldl', target: 100, by_date: '2027-06-01' }),
+  goal(4, { marker: 'hdl', comparator: 'at_least', target: 45 }),
+  goal(5, { by_date: '2027-01-15' })
+]
+const withGoals = (over = {}, list = GOALS) => ({ ...empty, cycles: [primo], goals: { list, draws: goalDraws, evidenceFor: goalEvidence }, ...over })
+
+test('marker goals: a by-date with a two-week lead alarm, the first clean read per marker, and the goals a cycle start waits on (item 68)', () => {
+  const events = calendarEvents(withGoals(), TODAY, 'x.test')
+  const by = byUid(events)
+  // One event per marker for the first clean day — the day after the turnover window closes —
+  // naming every goal that waits on it, why a draw before it decides nothing, and the date it misses.
+  const clean = by['goal-clean-hematocrit@x.test']
+  assert.deepEqual([clean.start, clean.summary, clean.alarm.trigger], ['2027-02-21', 'Goal: first clean read', 'PT9H'])
+  assert.equal(clean.description, 'hematocrit under 50\nhematocrit under 50 by 2027-01-15\nA draw before this day decides nothing: red cells are still turning over after T 100→75 mg\nThat is after the goal\'s 2027-01-15 date')
+  // A marker that reads cleanly today has no such day to put on a calendar; neither has one no day can be named for.
+  assert.ok(!by['goal-clean-estradiol@x.test'] && !by['goal-clean-ldl@x.test'])
+  // By-dates: only for goals that have one and are not met; the alarm leads by two weeks.
+  assert.equal(GOAL_LEAD_ALARM, '-P13DT15H', '09:00 fourteen days before an all-day event')
+  const due = by['goal-due-2@x.test']
+  assert.deepEqual([due.start, due.summary, due.alarm.trigger], ['2027-03-01', 'Goal deadline', GOAL_LEAD_ALARM])
+  assert.equal(due.description, 'estradiol under 30 by 2027-03-01\nNot met yet; no draw is booked that would decide it')
+  assert.match(due.alarm.text, /book the draw that decides it$/)
+  // No clean day before the date, or no clean day at all: the event says so, and so does its alarm.
+  assert.equal(by['goal-due-5@x.test'].description, 'hematocrit under 50 by 2027-01-15\nFirst clean read 2027-02-21: after this date')
+  assert.equal(by['goal-due-3@x.test'].description, 'ldl under 100 by 2027-06-01\nNo clean read while Somedrug is on the protocol')
+  for (const id of [3, 5]) assert.match(by[`goal-due-${id}@x.test`].alarm.text, /no draw can decide it by then$/)
+  assert.ok(!by['goal-due-1@x.test'] && !by['goal-due-4@x.test'], 'no by-date, or met')
+  // The cycle's start: its own goals and the standing ones, by name, readings left out.
+  assert.equal(by['cycle-start-7@x.test'].description, 'Primo spring\nGoals: 1 of 5 met. Not met yet:\n- hematocrit under 50\n- estradiol under 30 by 2027-03-01\n- ldl under 100 by 2027-06-01\n- hematocrit under 50 by 2027-01-15')
+  // Generic titles, and no reading anywhere in the text.
+  const added = events.filter(e => /^goal-/.test(e.uid))
+  assert.ok(added.every(e => !/hematocrit|estradiol|ldl/i.test(e.summary)))
+  assert.ok(events.every(e => !/\b(51|40|120)\b/.test(e.description ?? '')), 'the readings are not in the feed')
+  assert.deepEqual(events.map(e => e.start), [...events.map(e => e.start)].sort())
+})
+
+test('marker goals: a draw booked on a clean day stands in for the first-clean-read event and silences the deadline alarm; one booked too early does neither (item 68)', () => {
+  const p = (id, date) => plan(id, date, { fasting: false, purpose: null })
+  // Booked after the window: the draw is the event. Estradiol's deadline is covered; the Jan 15 one is missed.
+  const late = byUid(calendarEvents(withGoals({ plans: [p(1, '2027-02-25')] }), TODAY, 'x.test'))
+  assert.ok(!late['goal-clean-hematocrit@x.test'] && late['draw-1@x.test'])
+  assert.deepEqual([late['goal-due-2@x.test'].description, late['goal-due-2@x.test'].alarm], ['estradiol under 30 by 2027-03-01\nDraw booked 2027-02-25', undefined])
+  assert.equal(late['goal-due-5@x.test'].description, 'hematocrit under 50 by 2027-01-15\nDraw booked 2027-02-25: after this date')
+  assert.ok(late['goal-due-5@x.test'].alarm)
+  // Booked inside the window: clean for estradiol, too early for hematocrit — its day stays on the calendar.
+  const early = byUid(calendarEvents(withGoals({ plans: [p(1, '2026-12-15')] }), TODAY, 'x.test'))
+  assert.equal(early['goal-clean-hematocrit@x.test'].start, '2027-02-21')
+  assert.equal(early['goal-due-2@x.test'].description, 'estradiol under 30 by 2027-03-01\nDraw booked 2026-12-15')
+  // The route's wording of a goal (the marker's label and unit) is used when given.
+  const worded = byUid(calendarEvents(withGoals({ goals: { list: GOALS, draws: goalDraws, evidenceFor: goalEvidence, label: g => `goal ${g.id}` } }), TODAY, 'x.test'))
+  assert.match(worded['goal-due-2@x.test'].description, /^goal 2\n/)
+})
+
+test('marker goals: nothing for a met goal, a goal on a finished cycle, a by-date already past, or no goals at all (item 68)', () => {
+  const none = list => calendarEvents({ ...empty, goals: { list, draws: goalDraws, evidenceFor: goalEvidence } }, TODAY, 'x.test')
+  assert.equal(none([goal(4, { marker: 'hdl', comparator: 'at_least', target: 45, by_date: '2027-03-01' })]).length, 0, 'met')
+  assert.equal(none([goal(2, { marker: 'estradiol', target: 30, by_date: '2026-11-01' })]).length, 0, 'the date is behind us')
+  assert.equal(none([goal(2, { marker: 'estradiol', target: 30, by_date: '2027-03-01', stated: '2026-12-01' })]).length, 0, 'not stated yet')
+  const done = { ...primo, start_date: '2026-06-01', actual_end: '2026-09-01' }
+  const over = calendarEvents({ ...empty, cycles: [done], goals: { list: [goal(1, { cycle_id: 7, by_date: '2027-03-01' })], draws: goalDraws, evidenceFor: goalEvidence } }, TODAY, 'x.test')
+  assert.ok(!over.some(e => /^goal-/.test(e.uid)))
+  assert.equal(none([]).length, 0)
+  // A cycle no goal gates keeps its bare start event.
+  assert.equal(byUid(calendarEvents(withGoals({}, [goal(2, { marker: 'estradiol', target: 30 })]), TODAY, 'x.test'))['cycle-start-7@x.test'].description, 'Primo spring')
+  // Every goal met: the start event says so.
+  assert.equal(byUid(calendarEvents(withGoals({}, [goal(4, { marker: 'hdl', comparator: 'at_least', target: 45, cycle_id: 7 })]), TODAY, 'x.test'))['cycle-start-7@x.test'].description, 'Primo spring\nGoals: all 1 met')
+})
+
+test('the next DEXA scan on the owner\'s interval: due on its day with an alarm, dated today without one once overdue, nothing without an interval or a scan (item 68)', () => {
+  const scan = s => calendarEvents({ ...empty, scan: s }, TODAY, 'x.test')
+  const [due] = scan({ last: '2026-09-14', weeks: 13 })
+  assert.deepEqual([due.uid, due.start, due.summary, due.description, due.alarm.trigger], ['scan-dexa@x.test', '2026-12-14', 'DEXA scan due', 'Last scan 2026-09-14, every 13 weeks', 'PT9H'])
+  const [over] = scan({ last: '2026-06-01', weeks: 13 })
+  assert.deepEqual([over.start, over.summary, over.description, over.alarm], [TODAY, 'DEXA scan overdue', 'Last scan 2026-06-01, every 13 weeks, due 2026-08-31', undefined])
+  assert.equal(scan({ last: '2026-09-14', weeks: null }).length, 0)
+  assert.equal(scan({ last: null, weeks: 13 }).length, 0)
+  assert.equal(calendarEvents(empty, TODAY, 'x.test').length, 0)
+  // A lead alarm renders as a valid duration.
+  const ics = renderIcs(calendarEvents(withGoals(), TODAY, 'x.test'), { name: 'x', now: new Date('2026-11-09T12:00:00Z') })
+  assert.match(ics, /\r\nTRIGGER:-P13DT15H\r\n/)
 })

@@ -4,6 +4,7 @@
 // Shared (app + server): the /journal/vaccines card renders these and the ask-the-data prompt
 // reads them, so "what's my blood type?" has an answer in both places.
 import { isFullAccessRole } from './access.ts'
+import { RESCAN_KEY, RESCAN_MAX_WEEKS, RESCAN_MIN_WEEKS } from './rescan.ts'
 import type { Role } from './access.ts'
 
 export interface ProfileField {
@@ -62,7 +63,10 @@ export const PROFILE_FIELDS: ProfileField[] = [
   { key: 'protein_per_lb_lean', label: 'Protein per lb lean', kind: 'number', min: 0.3, max: 2, unit: 'g/lb', hint: 'per pound of DEXA lean mass; a fixed target overrides it', tracker: true },
   // The markers whose retest clock is switched off (audit #44 item 65; shared/utils/retest.ts
   // parseUntracked): marker keys, comma-separated. Set from the MARKERS DUE list on /labs.
-  { key: 'retest_untracked', label: 'Markers not tracked', kind: 'text', placeholder: 'igf1,vitamin_d', hint: 'no retest reminders for these', pattern: /^[a-z0-9_]+(,[a-z0-9_]+)*$/, setting: true }
+  { key: 'retest_untracked', label: 'Markers not tracked', kind: 'text', placeholder: 'igf1,vitamin_d', hint: 'no retest reminders for these', pattern: /^[a-z0-9_]+(,[a-z0-9_]+)*$/, setting: true },
+  // Weeks between DEXA scans (audit #44 item 68; shared/utils/rescan.ts): dates the next scan
+  // on /labs/dexa, where it is set, and on the calendar feed. Unset = no rescan clock.
+  { key: RESCAN_KEY, label: 'DEXA rescan interval', kind: 'number', min: RESCAN_MIN_WEEKS, max: RESCAN_MAX_WEEKS, unit: 'wk', hint: 'weeks between scans', setting: true }
 ]
 
 /**

@@ -1,6 +1,7 @@
 import { ISOTRETINOIN, courseCaveatSpans } from '#shared/utils/accutane'
 import { caveatCompoundOn, caveatHorizon, isCensored, readingNotesOn } from '#shared/utils/labNotes'
 import type { Readings } from '#shared/utils/labReadings'
+import type { EvidenceFor } from '#shared/utils/goalDraws'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 import type { GoalDraw, MarkerGoal } from '#shared/utils/markerGoals'
 import { VERDICT_WORD, cycleGoalSummary, goalLine, goalVerdict, goalsForCycle } from '#shared/utils/markerGoals'
@@ -61,9 +62,14 @@ export async function loadBloodDraws(db: D1Database, asOf: string): Promise<Goal
     })
 }
 
-export async function markerGoalsContext(db: D1Database, asOf: string, protocol: ProtocolData, preloadedCycles?: Cycle[] | Promise<Cycle[]>): Promise<string> {
-  const goals = await loadMarkerGoals(db)
-  if (!goals.length) return ''
+/**
+ * The blood draws and, per marker, everything a verdict is read against as of `asOf`: the
+ * medication caveats over the protocol's spans and the course's, the turnover windows after
+ * each dose change and the phlebotomy log. The server's twin of the pages' useGoalEvidence —
+ * the prompt block below and the calendar feed (audit #44 item 68) both read it, so the days
+ * they name are the pages'.
+ */
+export async function loadGoalEvidence(db: D1Database, asOf: string, protocol: ProtocolData, preloadedCycles?: Cycle[] | Promise<Cycle[]>): Promise<{ draws: GoalDraw[], cycles: Cycle[], evidenceFor: EvidenceFor }> {
   const [draws, cycles, visits, doseRes] = await Promise.all([
     loadBloodDraws(db, asOf),
     preloadedCycles ?? loadCycles(db),
@@ -79,12 +85,20 @@ export async function markerGoalsContext(db: D1Database, asOf: string, protocol:
   // the visits on or before `asOf`, so a summary regenerated for an old draw is honest.
   const windows = transitionalWindows(cycles.length ? mergeRules(protocol.rules, cycles) : protocol.rules)
   const phlebotomies = visits.filter(p => p.date <= asOf)
-  const verdictOf = (g: MarkerGoal) => goalVerdict(g, draws, asOf, {
-    confoundedBy: date => caveatCompoundOn(MARKER_CAVEATS, g.marker, date, spans),
-    confoundedUntil: date => caveatHorizon(MARKER_CAVEATS, g.marker, date, spans),
+  const evidenceFor: EvidenceFor = marker => ({
+    confoundedBy: date => caveatCompoundOn(MARKER_CAVEATS, marker, date, spans),
+    confoundedUntil: date => caveatHorizon(MARKER_CAVEATS, marker, date, spans),
     windows,
     phlebotomies
   })
+  return { draws, cycles, evidenceFor }
+}
+
+export async function markerGoalsContext(db: D1Database, asOf: string, protocol: ProtocolData, preloadedCycles?: Cycle[] | Promise<Cycle[]>): Promise<string> {
+  const goals = await loadMarkerGoals(db)
+  if (!goals.length) return ''
+  const { draws, cycles, evidenceFor } = await loadGoalEvidence(db, asOf, protocol, preloadedCycles)
+  const verdictOf = (g: MarkerGoal) => goalVerdict(g, draws, asOf, evidenceFor(g.marker))
   const line = (g: MarkerGoal) => goalLine(verdictOf(g), BIOMARKERS[g.marker])
 
   const sections: string[] = []

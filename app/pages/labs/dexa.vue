@@ -19,6 +19,65 @@
         {{ titleMeta }}
       </p>
 
+      <!-- The rescan clock (audit #44 item 68): the last scan plus the owner's own interval, a
+           profile setting every role reads — and the calendar feed dates the same day. Unset,
+           only the owner sees the line, as the place to set it. -->
+      <p
+        v-if="latest && (rescan || isOwner)"
+        data-rescan
+        class="text-meta tracking-[0.06em] uppercase"
+        :class="rescan && rescan.inDays < 0 ? 'text-warn' : 'text-muted'"
+      >
+        {{ rescanLine.head }}
+        <!-- The last word and the control wrap together: the glyph never sits on a line alone. -->
+        <span class="whitespace-nowrap">{{ rescanLine.tail }}<UPopover
+          v-if="isOwner"
+          v-model:open="rescanOpen"
+          :content="{ side: 'bottom', align: 'start' }"
+        >
+          <button
+            type="button"
+            class="tap [--tap-r:0.75rem] ml-1 text-dim hover:text-accent"
+            data-rescan-edit
+            aria-label="Set the rescan interval"
+          >
+            ▾
+          </button>
+          <template #content>
+            <form
+              class="p-3 w-64 space-y-2.5"
+              @submit.prevent="saveRescan"
+            >
+              <UFormField
+                label="WEEKS BETWEEN SCANS"
+                help="dates the next scan here and on the calendar feed; empty switches it off"
+                :ui="{ help: 'text-(length:--text-micro) text-faint' }"
+              >
+                <UInput
+                  v-model.number="rescanDraft"
+                  type="number"
+                  inputmode="numeric"
+                  :min="RESCAN_MIN_WEEKS"
+                  :max="RESCAN_MAX_WEEKS"
+                  step="1"
+                  class="w-full"
+                  data-rescan-input
+                />
+              </UFormField>
+              <div class="flex justify-end">
+                <button
+                  type="submit"
+                  class="tui-btn"
+                  :disabled="savingRescan || !rescanDirty || !rescanValid"
+                >
+                  {{ savingRescan ? 'SAVING…' : 'SAVE' }}
+                </button>
+              </div>
+            </form>
+          </template>
+        </UPopover></span>
+      </p>
+
       <div class="flex flex-wrap items-center gap-2 ml-auto">
         <SourcePdfsPopover
           v-if="allSources.length"
@@ -371,6 +430,48 @@ const titleMeta = computed(() => {
 const allSources = computed(() =>
   entries.value.flatMap(e => e.sources ?? []).filter(Boolean)
 )
+
+// --- rescan clock ---------------------------------------------------------------------------
+// The interval is the owner's own figure, kept in the profile (shared/utils/rescan.ts); read
+// without awaiting — the line fills in when the profile lands.
+const toast = useToast()
+const today = useToday()
+const { data: profileData, refresh: refreshProfile } = useProfile()
+const rescanWeeks = computed(() => parseRescanWeeks(profileData.value?.[RESCAN_KEY]))
+const rescan = computed(() => rescanDue(latest.value?.date, rescanWeeks.value, today.value))
+const rescanLine = computed(() => {
+  const line = rescan.value ? rescanText(rescan.value, formatDateTerse) : 'no rescan interval set'
+  const cut = line.lastIndexOf(' ')
+  return { head: line.slice(0, cut), tail: line.slice(cut + 1) }
+})
+
+const rescanOpen = ref(false)
+const rescanDraft = ref<number | string | undefined>(undefined)
+const savingRescan = ref(false)
+watch(rescanOpen, (open) => {
+  if (open) rescanDraft.value = rescanWeeks.value ?? undefined
+})
+const rescanCleared = computed(() => rescanDraft.value == null || rescanDraft.value === '')
+// Empty clears the setting; a figure has to be whole weeks inside the profile field's bounds.
+const rescanValid = computed(() => rescanCleared.value || (Number.isInteger(rescanDraft.value) && parseRescanWeeks(rescanDraft.value) != null))
+const rescanDirty = computed(() => (rescanCleared.value ? null : Number(rescanDraft.value)) !== rescanWeeks.value)
+
+async function saveRescan() {
+  if (savingRescan.value || !rescanDirty.value || !rescanValid.value) return
+  savingRescan.value = true
+  try {
+    await $fetch('/api/journal/profile', { method: 'POST', body: { key: RESCAN_KEY, value: rescanCleared.value ? '' : String(rescanDraft.value) } })
+    await refreshProfile()
+    rescanOpen.value = false
+    toast.add({ title: rescanCleared.value ? 'Rescan interval cleared' : 'Rescan interval saved', color: 'success', icon: 'i-lucide-check' })
+  }
+  catch (err) {
+    toast.add({ title: 'Could not save the rescan interval', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
+  }
+  finally {
+    savingRescan.value = false
+  }
+}
 
 // --- AI summary -----------------------------------------------------------------------------
 // Newest scan that has one — scans uploaded before the feature have none.
