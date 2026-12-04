@@ -1,6 +1,6 @@
 {
   "name": "jim-klonow-ski",
-  "version": "2026.12.04",
+  "version": "2026.12.04b",
   "author": "Jim Klonowski <jim@jimklonowski.com>",
   "private": true,
   "type": "module",
@@ -33,7 +33,7 @@
     "theme:css": "node scripts/theme/build-themes-css.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.16.0",
+    "@anthropic-ai/sdk": "^1.17.0",
     "@tanstack/charts": "^1.5.0",
     "@unhead/vue": "^3.5.4",
     "exifr": "^7.1.3",
@@ -64,7 +64,7 @@
     "typescript": "^6.0.3",
     "vue": "catalog:",
     "vue-tsc": "^3.3.14",
-    "wrangler": "^4.170.0"
+    "wrangler": "^4.171.0"
   },
   "packageManager": "pnpm@11.7.0"
 }
