@@ -66,6 +66,25 @@ export interface Calibration {
   kcalPerLb: number | null
 }
 
+const hasMass = (s: ScanMass) => s.fat_lbs != null && s.lean_lbs != null && Number.isFinite(s.fat_lbs) && Number.isFinite(s.lean_lbs)
+
+/**
+ * What two given scans say was stored between them, `a` the earlier — any pair, however close
+ * (the between-scans ledger reads every consecutive pair, audit #44 item 70). Null when either
+ * scan lacks fat or lean mass. `kcalPerLb` is null when the mass moved less than
+ * MIN_CALIBRATION_LBS — the ratio of two small numbers prices nothing.
+ */
+export function scanPairCalibration(a: ScanMass, b: ScanMass): Calibration | null {
+  if (!hasMass(a) || !hasMass(b)) return null
+  const fatDelta = roundTo(b.fat_lbs! - a.fat_lbs!, 1)
+  const leanDelta = roundTo(b.lean_lbs! - a.lean_lbs!, 1)
+  const massDelta = roundTo(fatDelta + leanDelta, 1)
+  const storedKcal = Math.round(fatDelta * KCAL_PER_LB_FAT + leanDelta * KCAL_PER_LB_LEAN)
+  const rawKcalPerLb = Math.abs(massDelta) >= MIN_CALIBRATION_LBS ? Math.round(storedKcal / massDelta) : null
+  const kcalPerLb = rawKcalPerLb == null ? null : Math.min(KCAL_PER_LB_FAT, Math.max(KCAL_PER_LB_LEAN, rawKcalPerLb))
+  return { from: a.date, to: b.date, days: diffDays(a.date, b.date), fatDelta, leanDelta, massDelta, storedKcal, rawKcalPerLb, kcalPerLb }
+}
+
 /**
  * The latest pair of consecutive scans that both carry fat and lean mass and sit at least
  * MIN_CALIBRATION_DAYS apart; null with fewer than two such scans. Its `kcalPerLb` is null when
@@ -73,20 +92,14 @@ export interface Calibration {
  */
 export function dexaCalibration(scans: readonly ScanMass[]): Calibration | null {
   const usable = scans
-    .filter(s => s.fat_lbs != null && s.lean_lbs != null && Number.isFinite(s.fat_lbs) && Number.isFinite(s.lean_lbs))
+    .filter(hasMass)
     .sort((a, b) => a.date.localeCompare(b.date))
   for (let i = usable.length - 1; i > 0; i--) {
     const b = usable[i]!
     // The newest earlier scan far enough back from this one.
     const a = usable.slice(0, i).reverse().find(s => diffDays(s.date, b.date) >= MIN_CALIBRATION_DAYS)
     if (!a) continue
-    const fatDelta = roundTo(b.fat_lbs! - a.fat_lbs!, 1)
-    const leanDelta = roundTo(b.lean_lbs! - a.lean_lbs!, 1)
-    const massDelta = roundTo(fatDelta + leanDelta, 1)
-    const storedKcal = Math.round(fatDelta * KCAL_PER_LB_FAT + leanDelta * KCAL_PER_LB_LEAN)
-    const rawKcalPerLb = Math.abs(massDelta) >= MIN_CALIBRATION_LBS ? Math.round(storedKcal / massDelta) : null
-    const kcalPerLb = rawKcalPerLb == null ? null : Math.min(KCAL_PER_LB_FAT, Math.max(KCAL_PER_LB_LEAN, rawKcalPerLb))
-    return { from: a.date, to: b.date, days: diffDays(a.date, b.date), fatDelta, leanDelta, massDelta, storedKcal, rawKcalPerLb, kcalPerLb }
+    return scanPairCalibration(a, b)
   }
   return null
 }

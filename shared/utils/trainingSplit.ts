@@ -23,6 +23,16 @@ export function isTrainingType(type: string | null | undefined): boolean {
   return !NOT_TRAINING.test(type ?? '')
 }
 
+// Resistance work as the trackers file it: HealthKit's "Traditional Strength Training" and
+// "Functional Strength Training", Whoop's "weightlifting", "powerlifting" and "functional-fitness"
+// (its name for the session Apple calls functional strength). A named list, unlike the rule
+// above: a ride or a new sport must not count as lifting by default (audit #44 item 70).
+const STRENGTH = /strength|weightlift|powerlift|functional[- ]fitness/i
+
+export function isStrengthType(type: string | null | undefined): boolean {
+  return STRENGTH.test(type ?? '')
+}
+
 export interface SplitWorkout {
   date: string
   workout_type?: string | null

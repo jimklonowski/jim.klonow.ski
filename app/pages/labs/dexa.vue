@@ -349,6 +349,12 @@
         </UTable>
       </section>
 
+      <!-- What was logged between each pair of scans (audit #44 item 70) -->
+      <LabsScanLedger
+        :scans="entries"
+        :food="isFullAccessRole(role)"
+      />
+
       <!-- Trends across scans — a line needs more than two points to be one -->
       <section
         v-if="entries.length >= MIN_SCANS_FOR_TRENDS && trendCards.length"
@@ -404,6 +410,7 @@
 
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
+import { isFullAccessRole } from '#shared/utils/access'
 import { diffDays } from '#shared/utils/dates'
 import { DEXA_OTHER_METRICS, DEXA_TOTAL_METRICS, formatLbs, regionShortLabel } from '~/data/dexa'
 import { DEXA_NOISE as NOISE, deltaInfo, type Direction } from '~/utils/dexaDeltas'
@@ -413,7 +420,7 @@ import { bandTone, type MeterBand, type MeterTick, type MeterTone } from '~/util
 useSeoMeta({ title: () => 'Labs · DEXA' })
 
 const { data, refresh, error } = await useDexaEntries()
-const { isOwner } = await useAuth()
+const { isOwner, role } = await useAuth()
 
 const entries = computed(() => data.value ?? [])
 const latest = computed(() => entries.value.at(-1) ?? null)
