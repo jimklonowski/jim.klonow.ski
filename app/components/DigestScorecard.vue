@@ -26,6 +26,7 @@
 <script setup lang="ts">
 import { indexDrinkLabels } from '#shared/utils/drinks'
 import { indexEstimates, type MealEstimate } from '#shared/utils/nutrition'
+import { phaseIntent } from '#shared/utils/phase'
 import { proteinTargetFor } from '#shared/utils/proteinTarget'
 import { WATER_DEFAULT_GOAL_OZ, waterSetting } from '#shared/utils/water'
 import { weeklyScorecard } from '#shared/utils/weeklyScorecard'
@@ -61,7 +62,9 @@ const rows = computed(() => {
     estimates: indexEstimates(estimateData.value ?? [], indexDrinkLabels(labelRows.value)),
     scans,
     proteinTarget: proteinTargetFor(profileData.value, dexaData.value ?? [], props.end)?.grams ?? null,
-    waterGoalOz: waterSetting(profileData.value, 'water_goal_oz', WATER_DEFAULT_GOAL_OZ)
+    waterGoalOz: waterSetting(profileData.value, 'water_goal_oz', WATER_DEFAULT_GOAL_OZ),
+    // Only a week ending on or after the phase's first day carries the row (weeklyScorecard).
+    phase: phaseIntent(profileData.value)
   })
 })
 </script>

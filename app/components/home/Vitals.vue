@@ -117,7 +117,7 @@ import { RECOVERY_GREEN_MIN } from '#shared/utils/recovery'
 import { bpCategory, bpWeekAverage } from '#shared/utils/bloodPressure'
 import { shiftDays } from '#shared/utils/dates'
 import { readiness } from '#shared/utils/readiness'
-import { fmtRate, weightTrend } from '#shared/utils/weightTrend'
+import { RATE_FLAT_LBS_WK, fmtRate, weightTrend } from '#shared/utils/weightTrend'
 
 /**
  * The shown day, or null for today. A model so the page can follow it: the whole left column
@@ -216,7 +216,7 @@ const rows = computed(() => {
   const wt = weightTrend(entriesAsOf.value.flatMap(e => (e.weight_lbs != null ? [{ date: e.date, value: e.weight_lbs }] : [])), asOf.value)
   if (wt.trend != null && wt.latest) {
     const rate = wt.ratePerWeek
-    const flat = rate != null && Math.abs(rate) < 0.2
+    const flat = rate != null && Math.abs(rate) < RATE_FLAT_LBS_WK
     out.push({
       label: 'WEIGHT',
       value: wt.latest.value.toFixed(1),

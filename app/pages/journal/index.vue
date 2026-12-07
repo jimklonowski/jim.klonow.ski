@@ -195,7 +195,7 @@
 import { formatDuration, HEALTH_METRICS_META } from '~/data/health-metrics'
 import { CHART_ACCENT, CHART_DANGER, CHART_INDIGO, CHART_WARN } from '~/utils/chartTheme'
 import { KNOWN_COMPOUNDS } from '~/data/journal'
-import { fmtRate, weighInsOf, weightTrend } from '#shared/utils/weightTrend'
+import { RATE_FLAT_LBS_WK, fmtRate, weighInsOf, weightTrend } from '#shared/utils/weightTrend'
 
 useSeoMeta({ title: 'Journal · Overview' })
 
@@ -271,7 +271,7 @@ function labelDelta(d: { text: string, class: string }, suffix: string) {
 /** The weight tile's delta is the trend's rate, not one weigh-in against the one before. */
 function rateDelta(rate: number | null) {
   if (rate == null) return { text: '● no rate yet', class: 'text-muted' }
-  if (Math.abs(rate) < 0.2) return { text: '● flat', class: 'text-muted' }
+  if (Math.abs(rate) < RATE_FLAT_LBS_WK) return { text: '● flat', class: 'text-muted' }
   return { text: `${rate > 0 ? '▲' : '▼'} ${fmtRate(rate)}`, class: rate > 0 ? 'text-warn' : 'text-accent' }
 }
 

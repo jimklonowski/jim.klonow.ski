@@ -107,6 +107,106 @@
             expandable
           />
         </div>
+        <!-- The training phase (audit #44 item 71): where the weight is meant to be going, beside
+             where the trend says it is going and the intake that would take it there. Three
+             profile settings, set here by the owner; unset, only the owner sees the line, as
+             the place to set it. -->
+        <div
+          v-if="phase || isOwner"
+          class="mt-2 space-y-0.5 text-small"
+          data-phase
+        >
+          <p class="text-muted">
+            <span :class="phase ? 'text-hi' : ''">{{ phaseHead.head }}</span>
+            <!-- The last word and the control wrap together: the glyph never sits on a line alone. -->
+            <span class="whitespace-nowrap">
+              <span :class="phase ? 'text-hi' : ''">{{ phaseHead.tail }}</span><UPopover
+                v-if="isOwner"
+                v-model:open="phaseOpen"
+                :content="{ side: 'bottom', align: 'start' }"
+              >
+                <button
+                  type="button"
+                  class="tap [--tap-r:0.75rem] ml-1 text-dim hover:text-accent"
+                  data-phase-edit
+                  aria-label="Set the training phase"
+                >
+                  ▾
+                </button>
+                <template #content>
+                  <form
+                    class="p-3 w-72 space-y-2.5"
+                    data-phase-form
+                    @submit.prevent="savePhase"
+                  >
+                    <UFormField label="PHASE">
+                      <USelect
+                        v-model="phaseDraft.phase"
+                        :items="PHASE_ITEMS"
+                        class="w-full"
+                        data-phase-select
+                      />
+                    </UFormField>
+                    <UFormField
+                      v-if="phaseHasRate(draftPhase)"
+                      label="TARGET RATE · LB / WEEK"
+                      :help="`how fast, ${PHASE_RATE_MIN}–${PHASE_RATE_MAX}; the phase gives the direction`"
+                      :ui="{ help: 'text-(length:--text-micro) text-faint' }"
+                    >
+                      <UInput
+                        v-model.number="phaseDraft.rate"
+                        type="number"
+                        inputmode="decimal"
+                        :min="PHASE_RATE_MIN"
+                        :max="PHASE_RATE_MAX"
+                        step="0.05"
+                        class="w-full"
+                        data-phase-rate
+                      />
+                    </UFormField>
+                    <UFormField
+                      v-if="draftPhase"
+                      label="SINCE"
+                      help="the day it began: earlier weeks' scorecards are not read against it"
+                      :ui="{ help: 'text-(length:--text-micro) text-faint' }"
+                    >
+                      <UInput
+                        v-model="phaseDraft.since"
+                        type="date"
+                        :max="today"
+                        class="w-full"
+                        data-phase-since
+                      />
+                    </UFormField>
+                    <div class="flex justify-end">
+                      <button
+                        type="submit"
+                        class="tui-btn"
+                        :disabled="savingPhase || !phaseDirty || !phaseValid"
+                      >
+                        {{ savingPhase ? 'SAVING…' : 'SAVE' }}
+                      </button>
+                    </div>
+                  </form>
+                </template>
+              </UPopover>
+            </span>
+          </p>
+          <template v-if="phaseNow">
+            <p
+              :class="phaseNow.verdict == null ? 'text-muted' : phaseNow.verdict === 'on' ? 'text-accent' : 'text-warn'"
+              data-phase-trend
+            >
+              {{ phaseLines.trend }}
+            </p>
+            <p
+              class="text-muted"
+              data-phase-kcal
+            >
+              {{ phaseLines.kcal }}
+            </p>
+          </template>
+        </div>
         <!-- The maintenance tile's working (audit #43 item 62): what went in, how the pound was
              priced, the watch's figure beside it, and the scan period it was priced from. -->
         <div
@@ -293,8 +393,12 @@ import { LATE_CAFFEINE_HOUR, lateCaffeineMg } from '#shared/utils/drinks'
 import { MIN_GROUP, caffeinePoints, median, sleepByNight, sodiumPoints, splitAt, wholeDaySodium } from '#shared/utils/drivers'
 import {
   ENERGY_WINDOW_DAYS, KCAL_PER_LB_DEFAULT, MIN_COVERAGE, appleExpenditure, dexaCalibration, energyBalance, fmtStored,
-  scanPeriodBalance, type DayIntake
+  pricePerLb, scanPeriodBalance, type DayIntake
 } from '#shared/utils/energyBalance'
+import {
+  PHASES, PHASE_KEY, PHASE_RATE_KEY, PHASE_RATE_MAX, PHASE_RATE_MIN, PHASE_SINCE_KEY, phaseHasRate, phaseIntent, phaseKcalLine,
+  phaseLabel, phaseOn, phaseRead, phaseTrendLine, type Phase
+} from '#shared/utils/phase'
 import { dayNutrition, fmtKcal, hasFullFigures, isDayDone, isWholeDay, nutritionIsEstimated, nutritionWindow } from '#shared/utils/nutrition'
 import { RECOVERY_GREEN_MIN } from '#shared/utils/recovery'
 import { SPLIT_MIN_DAYS, trainingSplit } from '#shared/utils/trainingSplit'
@@ -321,7 +425,7 @@ const { rules: protocolRules } = await useProtocol()
 const { data: labNotes } = await useLabNotes()
 const { index: estimateIndex } = await useMealEstimates()
 const { data: dexaData } = await useDexaEntries()
-const { role } = await useAuth()
+const { role, isOwner } = await useAuth()
 
 const { inRange, smoothRows, notes, cutoff } = useTrendRange()
 const today = useToday()
@@ -414,7 +518,7 @@ function fmt(v: number | null, decimals = 0) {
 }
 
 // --- blood pressure: the week's average, the AHA bands, the goal (audit #43 item 83) ---
-const { data: profileData } = await useProfile()
+const { data: profileData, refresh: refreshProfile } = await useProfile()
 const bpWeek = computed(() => bpWeekAverage(entries.value, today.value, bpGoal(profileData.value?.bp_goal)))
 /** Fewer readings than this in the week and the average is flagged as thin. */
 const BP_MIN_READINGS = 3
@@ -517,6 +621,31 @@ const balance = computed(() => energyBalance(intakeDays.value, weightTrendAll.va
 const appleNow = computed(() => appleExpenditure(healthEntries.value, balance.value.from, balance.value.to))
 const scanPeriod = computed(() => calibration.value ? scanPeriodBalance(intakeDays.value, calibration.value) : null)
 
+// --- training phase (audit #44 item 71) ---
+// The intent on file (three profile settings, shared/utils/phase.ts) read against the trend's
+// rate as of today and the balance above: the intake the target implies is that maintenance
+// plus what the target rate would store, priced the way the balance prices a pound.
+const phase = computed(() => phaseIntent(profileData.value))
+const phaseNow = computed(() => {
+  const intent = phase.value
+  if (!intent) return null
+  const b = balance.value
+  return phaseRead({
+    intent,
+    rate: weightTrendAll.value.ratePerWeek,
+    points: weightTrendAll.value.points,
+    asOf: today.value,
+    maintenanceKcal: b.maintenanceKcal,
+    intakeKcal: b.status === 'ok' ? b.intakeKcal : null,
+    calibration: calibration.value
+  })
+})
+/** What the target rate would store a day, for the tile's Target line. */
+const phaseStoredKcal = computed(() => {
+  const intent = phase.value
+  return intent ? Math.round((intent.targetRate * pricePerLb(intent.targetRate, calibration.value).kcalPerLb) / 7) : null
+})
+
 const md = (d: string) => formatDate(d, 'monthDay')
 const signedLbs = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} lb`
 
@@ -576,7 +705,98 @@ function energyOn(day: string) {
   return {
     maintenance: b.maintenanceKcal,
     intake_avg: b.status === 'few-days' ? null : b.intakeKcal,
-    apple_tdee: apple?.kcal ?? null
+    apple_tdee: apple?.kcal ?? null,
+    // The intake the phase's target implies, from the day the phase began.
+    target_kcal: b.maintenanceKcal != null && phaseStoredKcal.value != null && phaseOn(phase.value, day)
+      ? Math.round((b.maintenanceKcal + phaseStoredKcal.value) / 10) * 10
+      : null
+  }
+}
+
+// The phase in the caption: its head line (split so the last word carries the owner's control),
+// the trend against the target, and the intake the target implies with the gap to it.
+const phaseHead = computed(() => {
+  const intent = phase.value
+  const since = intent?.since ? ` · since ${md(intent.since)}${intent.since <= today.value ? ` (${diffDays(intent.since, today.value)} d)` : ''}` : ''
+  const line = intent ? `Phase: ${phaseLabel(intent)}${since}` : 'No training phase set'
+  const cut = line.lastIndexOf(' ')
+  return { head: line.slice(0, cut), tail: line.slice(cut) }
+})
+const phaseLines = computed(() => {
+  const read = phaseNow.value
+  if (!read) return { trend: '', kcal: '' }
+  const b = balance.value
+  const c = calibration.value
+  return {
+    trend: phaseTrendLine(read),
+    kcal: phaseKcalLine(read, b.maintenanceKcal, {
+      price: read.source === 'dexa' && c ? `priced by DEXA ${md(c.from)} → ${md(c.to)}` : 'the default price',
+      window: `${md(b.from)} – ${md(b.to)}`
+    })
+  }
+})
+
+// The owner's panel: the phase, how fast, and the day it began. Clearing the phase clears all
+// three; a recomp keeps no rate. One profile key a call, the way every setting is saved.
+const toast = useToast()
+const PHASE_ITEMS = [{ label: 'none', value: 'none' }, ...PHASES.map(p => ({ label: p, value: p }))]
+const phaseOpen = ref(false)
+const savingPhase = ref(false)
+const phaseDraft = reactive<{ phase: Phase | 'none', rate: number | string | undefined, since: string }>({ phase: 'none', rate: undefined, since: '' })
+const storedPhase = computed(() => PHASES.find(p => p === profileData.value?.[PHASE_KEY]) ?? null)
+const storedRate = computed(() => {
+  const n = Number(profileData.value?.[PHASE_RATE_KEY])
+  return Number.isFinite(n) && n > 0 ? n : null
+})
+const storedSince = computed(() => profileData.value?.[PHASE_SINCE_KEY] ?? '')
+watch(phaseOpen, (open) => {
+  if (!open) return
+  phaseDraft.phase = storedPhase.value ?? 'none'
+  phaseDraft.rate = storedRate.value ?? undefined
+  phaseDraft.since = storedSince.value || today.value
+})
+const draftPhase = computed(() => (phaseDraft.phase === 'none' ? null : phaseDraft.phase))
+// A different phase begins today, unless the day was already set by hand.
+watch(draftPhase, (p) => {
+  if (phaseOpen.value && p && p !== storedPhase.value && phaseDraft.since === storedSince.value) phaseDraft.since = today.value
+})
+const draftRate = computed(() => (phaseHasRate(draftPhase.value) && typeof phaseDraft.rate === 'number' ? phaseDraft.rate : null))
+const phaseValid = computed(() => {
+  if (!draftPhase.value) return true
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(phaseDraft.since) || phaseDraft.since > today.value) return false
+  return !phaseHasRate(draftPhase.value) || (draftRate.value != null && draftRate.value >= PHASE_RATE_MIN && draftRate.value <= PHASE_RATE_MAX)
+})
+const phaseDirty = computed(() => {
+  if (!draftPhase.value) return storedPhase.value != null
+  return draftPhase.value !== storedPhase.value
+    || phaseDraft.since !== storedSince.value
+    || (phaseHasRate(draftPhase.value) && draftRate.value !== storedRate.value)
+})
+
+async function savePhase() {
+  if (savingPhase.value || !phaseDirty.value || !phaseValid.value) return
+  savingPhase.value = true
+  const p = draftPhase.value
+  // Only what changed is sent, and a key that was never set is never cleared.
+  const writes: Array<[string, string]> = []
+  const want = (key: string, value: string) => {
+    if ((profileData.value?.[key] ?? '') !== value) writes.push([key, value])
+  }
+  want(PHASE_KEY, p ?? '')
+  want(PHASE_RATE_KEY, p && phaseHasRate(p) ? String(draftRate.value) : '')
+  want(PHASE_SINCE_KEY, p ? phaseDraft.since : '')
+  try {
+    for (const [key, value] of writes) await $fetch('/api/journal/profile', { method: 'POST', body: { key, value } })
+    phaseOpen.value = false
+    toast.add({ title: p ? 'Training phase saved' : 'Training phase cleared', color: 'success', icon: 'i-lucide-check' })
+  }
+  catch (err) {
+    toast.add({ title: 'Could not save the training phase', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
+  }
+  finally {
+    // Whatever landed is what the page shows, a half-saved change included.
+    await refreshProfile()
+    savingPhase.value = false
   }
 }
 
@@ -584,7 +804,7 @@ const foodRaw = computed(() =>
   inRange(entries.value).map((e) => {
     const n = wholeDayNutrition(e)
     // Today's energy point waits for its dinner like its calories do.
-    const energy = isDayDone(e, today.value) ? energyOn(e.date) : { maintenance: null, intake_avg: null, apple_tdee: null }
+    const energy = isDayDone(e, today.value) ? energyOn(e.date) : { maintenance: null, intake_avg: null, apple_tdee: null, target_kcal: null }
     return {
       date: formatDate(e.date, 'monthDay'),
       day: e.date,
@@ -626,7 +846,10 @@ const foodTiles = computed(() => {
       series: [
         { key: 'maintenance', name: 'Maintenance', color: CHART_ACCENT },
         { key: 'intake_avg', name: 'Intake 28 d', color: CHART_WARN },
-        { key: 'apple_tdee', name: 'Apple', color: CHART_INDIGO }
+        { key: 'apple_tdee', name: 'Apple', color: CHART_INDIGO },
+        // The intake the phase's target implies: the Intake line against it is the gap. Its
+        // figure is on the phase lines under the tiles — in the tile's header it squeezed the label.
+        ...(phase.value ? [{ key: 'target_kcal', name: 'Target', color: CHART_CYAN }] : [])
       ]
     }
   ]

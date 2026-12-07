@@ -141,8 +141,12 @@ export interface EnergyBalance {
   status: BalanceStatus
 }
 
-/** The price of a pound for a window whose trend moved `weightDelta`. */
-function priceFor(weightDelta: number | null, calibration: Calibration | null): { kcalPerLb: number, source: PriceSource, directionMismatch: boolean } {
+/**
+ * The price of a pound for a window whose trend moved `weightDelta` — or for a target that means
+ * to move it that way (shared/utils/phase.ts): the DEXA pair's price only while the direction is
+ * the scans' own, the 3,500 default otherwise.
+ */
+export function pricePerLb(weightDelta: number | null, calibration: Calibration | null): { kcalPerLb: number, source: PriceSource, directionMismatch: boolean } {
   if (!calibration || calibration.kcalPerLb == null) return { kcalPerLb: KCAL_PER_LB_DEFAULT, source: 'default', directionMismatch: false }
   if (weightDelta != null && weightDelta !== 0 && Math.sign(weightDelta) !== Math.sign(calibration.massDelta)) {
     return { kcalPerLb: KCAL_PER_LB_DEFAULT, source: 'default', directionMismatch: true }
@@ -172,7 +176,7 @@ export function energyBalance(
   const after = trendAsOf(points, to)
   const weightDelta = before != null && after != null ? roundTo(after - before, 2) : null
 
-  const price = priceFor(weightDelta, calibration)
+  const price = pricePerLb(weightDelta, calibration)
   const storedKcalPerDay = weightDelta != null ? Math.round((weightDelta * price.kcalPerLb) / windowDays) : null
 
   const status: BalanceStatus = loggedDays / windowDays < MIN_COVERAGE ? 'few-days' : weightDelta == null ? 'no-weight' : 'ok'

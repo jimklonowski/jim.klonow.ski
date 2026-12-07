@@ -8,11 +8,12 @@
 import { diffDays, eachDay, shiftDays } from './dates.ts'
 import { drinkTotals, hydrationOz, lateCaffeineMg, sodasOnly, type DrinkLike } from './drinks.ts'
 import { dexaCalibration, energyBalance, type ScanMass } from './energyBalance.ts'
-import { dayNutrition, hasFullFigures, isWholeDay, type EstimateIndex, type MealSlot } from './nutrition.ts'
+import { dayNutrition, fmtKcal, hasFullFigures, isWholeDay, type EstimateIndex, type MealSlot } from './nutrition.ts'
+import { fmtTargetRate, gapText, phaseOn, phaseRead, rateVerdictText, type PhaseIntent } from './phase.ts'
 import { sodaTotals } from './soda.ts'
 import { localClockOf, workoutStartMs } from './time.ts'
 import { isTrainingType } from './trainingSplit.ts'
-import { weighInsOf, weightTrend } from './weightTrend.ts'
+import { fmtRate, weighInsOf, weightTrend } from './weightTrend.ts'
 
 export interface ScoreJournalDay {
   date: string
@@ -46,12 +47,18 @@ export interface ScorecardInputs {
   /** Grams a day (shared/utils/proteinTarget.ts), or null. */
   proteinTarget: number | null
   waterGoalOz: number | null
+  /**
+   * The training phase on file (shared/utils/phase.ts), or null. Read only onto a week ending on
+   * or after the day it began: the profile keeps no history, and a week from before today's
+   * phase was not lived against it.
+   */
+  phase?: PhaseIntent | null
 }
 
 export type ScoreTone = 'ok' | 'warn' | 'muted'
 
 export interface ScoreRow {
-  key: 'weight' | 'intake' | 'protein' | 'training' | 'steps' | 'sleep' | 'soda' | 'caffeine' | 'water'
+  key: 'weight' | 'intake' | 'phase' | 'protein' | 'training' | 'steps' | 'sleep' | 'soda' | 'caffeine' | 'water'
   label: string
   /** The figure: "170.2 lb". */
   value: string
@@ -114,6 +121,25 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
     })
   }
 
+  // --- the phase (audit #44 item 71): the trend's rate against the target rate, and the week's
+  // intake against the intake that target implies. After the intake row when there is one.
+  const calibration = dexaCalibration(i.scans)
+  const phaseRow = (weekKcal: number | null, maintenanceKcal: number | null) => {
+    const intent = phaseOn(i.phase ?? null, i.end)
+    if (!intent) return
+    const read = phaseRead({ intent, rate: now.ratePerWeek, points: now.points, asOf: i.end, maintenanceKcal, intakeKcal: weekKcal, calibration })
+    rows.push({
+      key: 'phase',
+      label: 'Phase',
+      value: intent.targetRate === 0 ? `${intent.phase} · hold` : `${intent.phase} ${fmtTargetRate(intent.targetRate)}`,
+      detail: [
+        read.rate != null ? `trend ${fmtRate(read.rate)} · ${rateVerdictText(read)}` : 'no trend rate yet',
+        read.targetKcal != null ? `target intake ≈ ${fmtKcal(read.targetKcal)}${read.gapKcal != null ? ` → ${gapText(read.gapKcal)}` : ''}` : ''
+      ].filter(Boolean).join(' · '),
+      tone: read.verdict == null ? 'muted' : read.verdict === 'on' ? 'ok' : 'warn'
+    })
+  }
+
   // --- intake against expenditure, protein against target: whole days with every meal figured ---
   const whole = journal.flatMap((e) => {
     const n = dayNutrition(e, i.estimates)
@@ -125,7 +151,7 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
       const n = dayNutrition(e, i.estimates)
       return hasFullFigures(n) && isWholeDay(e) ? [{ date: e.date, kcal: n.kcal }] : []
     })
-    const balance = energyBalance(intake, weightTrend(weighIns, i.end).points, dexaCalibration(i.scans), i.end)
+    const balance = energyBalance(intake, now.points, calibration, i.end)
     const maintenance = balance.maintenanceKcal
     rows.push({
       key: 'intake',
@@ -134,6 +160,7 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
       detail: `${whole.length} of ${days.length} days logged whole${maintenance != null ? ` · maintenance ≈ ${maintenance.toLocaleString('en-US')} (${balance.windowDays} d) → ${signed(kcal - maintenance, 0)}/day` : ' · no maintenance figure yet'}`,
       tone: 'muted'
     })
+    phaseRow(kcal, maintenance)
     const protein = Math.round(mean(whole.map(n => n.protein_g)))
     rows.push({
       key: 'protein',
@@ -143,6 +170,9 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
       tone: i.proteinTarget ? (protein >= i.proteinTarget ? 'ok' : 'warn') : 'muted'
     })
   }
+
+  // No whole day in the week: the phase still has its rate to read.
+  if (!whole.length) phaseRow(null, null)
 
   // --- training: sessions, not every logged activity. A commute, a walk or a stretch is on the
   // workouts list too; counted here, a week of bike commutes read as a week of training (the

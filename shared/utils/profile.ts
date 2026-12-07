@@ -4,6 +4,7 @@
 // Shared (app + server): the /journal/vaccines card renders these and the ask-the-data prompt
 // reads them, so "what's my blood type?" has an answer in both places.
 import { isFullAccessRole } from './access.ts'
+import { PHASES, PHASE_KEY, PHASE_RATE_KEY, PHASE_RATE_MAX, PHASE_RATE_MIN, PHASE_SINCE_KEY } from './phase.ts'
 import { RESCAN_KEY, RESCAN_MAX_WEEKS, RESCAN_MIN_WEEKS } from './rescan.ts'
 import type { Role } from './access.ts'
 
@@ -61,6 +62,12 @@ export const PROFILE_FIELDS: ProfileField[] = [
   // Grams of protein per pound of DEXA lean mass (audit #43 item 63): the target then follows
   // the latest scan instead of a number typed once. 0.7–1 g/lb lean is the usual lifting range.
   { key: 'protein_per_lb_lean', label: 'Protein per lb lean', kind: 'number', min: 0.3, max: 2, unit: 'g/lb', hint: 'per pound of DEXA lean mass; a fixed target overrides it', tracker: true },
+  // The training phase (audit #44 item 71; shared/utils/phase.ts): the direction, how fast, and
+  // the day it began — what the trend's rate and the logged intake are read against. Set from the
+  // Maintenance tile's panel on /journal/trends; the doctor's view has no food log to read it on.
+  { key: PHASE_KEY, label: 'Training phase', kind: 'select', options: [...PHASES], hint: 'cut, bulk or recomp', tracker: true },
+  { key: PHASE_RATE_KEY, label: 'Phase target rate', kind: 'number', min: PHASE_RATE_MIN, max: PHASE_RATE_MAX, unit: 'lb/wk', hint: 'how fast; the phase gives the direction', tracker: true },
+  { key: PHASE_SINCE_KEY, label: 'Phase since', kind: 'text', placeholder: 'YYYY-MM-DD', hint: 'the day the phase began', pattern: /^\d{4}-\d{2}-\d{2}$/, tracker: true },
   // The markers whose retest clock is switched off (audit #44 item 65; shared/utils/retest.ts
   // parseUntracked): marker keys, comma-separated. Set from the MARKERS DUE list on /labs.
   { key: 'retest_untracked', label: 'Markers not tracked', kind: 'text', placeholder: 'igf1,vitamin_d', hint: 'no retest reminders for these', pattern: /^[a-z0-9_]+(,[a-z0-9_]+)*$/, setting: true },

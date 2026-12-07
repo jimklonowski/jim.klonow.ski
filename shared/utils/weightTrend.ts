@@ -58,6 +58,8 @@ export const RATE_WINDOW_DAYS = 14
 export const OUTLIER_LBS = 4
 /** Sustained change this fast is the water-retention tell on-cycle — watch, then flag. */
 export const RATE_WATCH_LBS_WK = 1.5
+/** Under this a rate reads "flat" on the weight tiles — and "on target" against a phase's rate. */
+export const RATE_FLAT_LBS_WK = 0.2
 export const RATE_FLAG_LBS_WK = 2.5
 const SETTLED_POINTS = 7
 const SETTLED_SPAN_DAYS = 10
