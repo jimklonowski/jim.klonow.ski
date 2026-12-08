@@ -24,6 +24,9 @@
 
 <script setup lang="ts">
 import type { WhoopStatus } from '#shared/types/whoop'
+import { shiftDays } from '#shared/utils/dates'
+import { localToday } from '#shared/utils/time'
+import { WHOOP_BACKFILL_MAX_DAYS } from '#shared/utils/whoopRecords'
 
 // Whoop connection control for the journal header: a connect link when unlinked, otherwise a
 // Sync Now / Reconnect menu. Syncing refreshes the shared journal/health/workout stores, so the
@@ -118,6 +121,53 @@ async function syncNow() {
   }
 }
 
+// --- backfill: re-read the whole Whoop history, a window at a time ---
+//
+// The nightly sync only looks a couple of days behind itself, so a field the sync has just
+// learned to keep (migration 0027: Whoop's HRV and resting heart rate, the night's need, the
+// cycle's steps) would otherwise start from the day it shipped. This walks back from today in
+// the largest window the server reads at once, and stops at the first window with nothing in it.
+/** How many windows back the walk may go: about five years. */
+const BACKFILL_MAX_WINDOWS = 15
+/** Between windows, so a long history stays under Whoop's requests-per-minute limit. */
+const BACKFILL_PAUSE_MS = 15_000
+
+const backfilling = ref(false)
+async function backfill() {
+  backfilling.value = true
+  let days = 0
+  let workouts = 0
+  let reached: string | null = null
+  toast.add({ title: 'Backfilling Whoop history', description: 'Reading back a few months at a time — leave this tab open; it can take a few minutes.', color: 'info' })
+  try {
+    let to = localToday()
+    for (let i = 0; i < BACKFILL_MAX_WINDOWS; i++) {
+      const from = shiftDays(to, -(WHOOP_BACKFILL_MAX_DAYS - 1))
+      const { result } = await $fetch<{ result: { touched: number, workouts: number, dates: string[] } }>('/api/whoop/sync', { method: 'POST', query: { from, to } })
+      if (!result.touched && !result.workouts) break
+      days += result.touched
+      workouts += result.workouts
+      reached = result.dates[0] ?? reached
+      to = shiftDays(from, -1)
+      if (i < BACKFILL_MAX_WINDOWS - 1) await new Promise(resolve => setTimeout(resolve, BACKFILL_PAUSE_MS))
+    }
+    toast.add({
+      title: 'Whoop history backfilled',
+      description: days ? `${days.toLocaleString('en-US')} days${workouts ? ` · ${workouts.toLocaleString('en-US')} workouts` : ''}${reached ? ` · back to ${reached}` : ''}` : 'Whoop had nothing to read',
+      color: 'success',
+      icon: 'i-lucide-check'
+    })
+  }
+  catch (err) {
+    // What was read before the failure is kept; running it again starts over from today.
+    toast.add({ title: 'Backfill stopped', description: `${extractErrorMessage(err, 'Unknown error')}${reached ? ` — reached ${reached}` : ''}`, color: 'error' })
+  }
+  finally {
+    await Promise.all([refresh(), refreshHealth(), refreshWorkouts(), refreshNuxtData('overview')])
+    backfilling.value = false
+  }
+}
+
 const menuItems = computed(() => {
   const items = [{
     label: status.value?.needsReconnect ? 'Connection expired' : healthLabel.value || syncLabel.value,
@@ -136,6 +186,15 @@ const menuItems = computed(() => {
       onSelect: (e: Event) => {
         e.preventDefault()
         syncNow()
+      }
+    } as unknown as typeof items[number], {
+      label: backfilling.value ? 'Backfilling history…' : 'Backfill history',
+      icon: 'i-lucide-history',
+      loading: backfilling.value,
+      disabled: backfilling.value || syncing.value,
+      onSelect: (e: Event) => {
+        e.preventDefault()
+        backfill()
       }
     } as unknown as typeof items[number])
   }

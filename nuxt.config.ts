@@ -165,9 +165,10 @@ export default defineNuxtConfig({
         rateLimiter: { tokensPerInterval: 10, interval: 300000, ipHeader: 'cf-connecting-ip' }
       }
     },
-    // A Health Auto Export delivery is as large as the samples it covers, not one figure per
-    // day: the health-data automation's evening runs passed 2 MB and were refused here with a
-    // bare 413, while the next morning's smaller run went through (2026-12-07). The limiter only
+    // A Health Auto Export delivery is as large as the samples it covers — per-minute points, and
+    // a workout's GPS route when the app is set to send one — not one figure per day: an evening
+    // delivery passed 2 MB and was refused here with a bare 413, while the next morning's
+    // smaller run went through (2026-12-07). The limiter only
     // reads Content-Length, and the route reads no body until the bearer token has matched, so
     // the raise is the owner's to use alone. The route still refuses a delivery of too many DAYS
     // itself, in words (MAX_DELIVERY_STATEMENTS).

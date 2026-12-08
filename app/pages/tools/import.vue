@@ -319,7 +319,16 @@ useSeoMeta({ title: 'Tools · Data Import' })
 
 const toast = useToast()
 
-const METRICS = ['Body Mass', 'Resting Heart Rate', 'Heart Rate Variability', 'Blood Pressure']
+// Every metric the webhook reads (shared/utils/healthExport.ts), by the name the app lists it
+// under. Anything else selected is sent and thrown away.
+const METRICS = [
+  'Weight', 'Body Fat Percentage', 'Lean Body Mass', 'Waist Circumference',
+  'Resting Heart Rate', 'Heart Rate Variability', 'Blood Pressure',
+  'VO2 Max', 'Respiratory Rate', 'Blood Oxygen Saturation', 'Breathing Disturbances',
+  'Sleep Analysis', 'Step Count', 'Active Energy', 'Resting Energy', 'Water', 'Time in Daylight',
+  'Walking Heart Rate Average', 'Cardio Recovery',
+  'Walking Speed', 'Walking Step Length', 'Walking Asymmetry Percentage', 'Walking Double Support Percentage'
+]
 
 const RIGHT = { class: { th: 'text-right', td: 'text-right' } }
 const PREVIEW_COLUMNS: TableColumn<ParsedRow>[] = [

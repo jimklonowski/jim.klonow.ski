@@ -27,9 +27,10 @@ const START_WINDOW_MS = 10 * 60 * 1000
 const FRAGMENT_RATIO = 0.25
 
 const METRIC_FIELDS = ['duration_min', 'calories', 'avg_hr', 'max_hr', 'distance_mi'] as const
-// Whoop-only extras (migration 0016): filled from whichever copy has them, never counted toward
-// richness — or the Whoop copy would outrank the watch's figures by carrying two more fields.
-const EXTRA_FIELDS = ['strain', 'hr_zones'] as const
+// Extras (Whoop's strain and zones, migration 0016; the climb, migration 0027): filled from
+// whichever copy has them, never counted toward richness — or the Whoop copy would outrank the
+// watch's figures by carrying two more fields.
+const EXTRA_FIELDS = ['strain', 'hr_zones', 'elevation_gain_ft'] as const
 
 export interface MergeableWorkout {
   external_id: string | null
@@ -43,6 +44,7 @@ export interface MergeableWorkout {
   distance_mi: number | null
   strain?: number | null
   hr_zones?: number[] | null
+  elevation_gain_ft?: number | null
 }
 
 export type MergedWorkout<T extends MergeableWorkout> = T & { sources: string[] }

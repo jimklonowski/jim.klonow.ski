@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import {
-  cycleMetric, metricsByDate, planWhoopRefreshFailure, recoveryMetric, recoveryMetrics, sleepMetric, sleepMetrics, withTokenRetry,
+  cycleMetric, cycleMetrics, metricsByDate, planWhoopRefreshFailure, recoveryMetric, recoveryMetrics, sleepMetric, sleepMetrics, withTokenRetry,
   verifyWhoopSignature, WHOOP_WEBHOOK_MAX_AGE_MS, whoopLocalDate, whoopWorkoutRow
 } from '../shared/utils/whoopRecords.ts'
 import { zWhoopWebhook } from '../shared/utils/schemas.ts'
@@ -33,7 +33,8 @@ test('the extras Whoop already sends land beside the scores — SpO2, skin temp,
   assert.deepEqual(recoveryMetrics(rec), [
     { date: '2026-09-28', field: 'recovery_score', value: 70 },
     { date: '2026-09-28', field: 'whoop_spo2_pct', value: 96.4 },
-    { date: '2026-09-28', field: 'skin_temp_c', value: 33.46 }
+    { date: '2026-09-28', field: 'skin_temp_c', value: 33.46 },
+    { date: '2026-09-28', field: 'whoop_rhr', value: 54 }
   ])
   assert.deepEqual(recoveryMetrics({ ...rec, score_state: 'PENDING_SCORE' }), [])
   assert.deepEqual(recoveryMetrics({ created_at: '2026-09-28T12:05:00Z', score_state: 'SCORED', score: { recovery_score: 70 } }), [{ date: '2026-09-28', field: 'recovery_score', value: 70 }], 'absent extras write nothing')
@@ -62,10 +63,11 @@ test('a scored night carries Whoop\'s stages onto the sleep columns, light as co
   }
   assert.deepEqual(metricsByDate([night], s => s.end, sleepMetrics)['2026-11-07'], {
     sleep_performance_pct: 78,
+    sleep_in_bed_min: 479, sleep_disturbances: 9, sleep_cycles: 4,
     sleep_total_min: 420, sleep_rem_min: 148, sleep_deep_min: 79, sleep_core_min: 193, sleep_awake_min: 59,
     sleep_start: night.start, sleep_end: night.end, sleep_source: 'whoop'
   })
-  assert.deepEqual(sleepMetrics({ ...night, nap: true }), [], 'a nap is never the night')
+  assert.deepEqual(sleepMetrics({ ...night, nap: true }), [{ date: '2026-11-07', field: 'nap_min', value: 420 }], 'a nap is never the night: its minutes asleep, on a column of its own')
   const empty = { ...night, score: { sleep_performance_percentage: 78, stage_summary: { total_light_sleep_time_milli: 0 } } }
   assert.deepEqual(sleepMetrics(empty), [{ date: '2026-11-07', field: 'sleep_performance_pct', value: 78 }], 'no time in any stage writes no night')
 })
@@ -74,6 +76,45 @@ test('strain lands on the day its cycle started', () => {
   // A Monday-morning cycle ends Tuesday morning; its strain is Monday's.
   const cycle = { start: '2026-09-28T12:00:00Z', end: '2026-09-29T11:30:00Z', score_state: 'SCORED', score: { strain: 9.4 } }
   assert.deepEqual(cycleMetric(cycle), { date: '2026-09-28', field: 'strain', value: 9.4 })
+})
+
+test('what the records always carried lands beside the scores (migration 0027)', () => {
+  // Recovery: Whoop's own resting heart rate and HRV (RMSSD), rounded as stored.
+  const rec = { created_at: '2026-09-28T12:05:00Z', score_state: 'SCORED', score: { recovery_score: 70, resting_heart_rate: 53.6, hrv_rmssd_milli: 61.2749 } }
+  assert.deepEqual(metricsByDate([rec], r => r.created_at, recoveryMetrics)['2026-09-28'], { recovery_score: 70, whoop_rhr: 54, whoop_hrv_ms: 61.3 })
+
+  // Sleep: the night's need is its baseline plus debt and strain, less the nap credit; the parts
+  // are kept, and so are the time in bed, the disturbances and the cycles.
+  const night = {
+    start: '2026-09-28T03:00:00Z', end: '2026-09-28T11:00:00Z', nap: false, score_state: 'SCORED',
+    score: {
+      sleep_performance_percentage: 81,
+      sleep_needed: { baseline_milli: 27_000_000, need_from_sleep_debt_milli: 1_800_000, need_from_recent_strain_milli: 600_000, need_from_recent_nap_milli: -900_000 },
+      stage_summary: { total_in_bed_time_milli: 28_800_000, sleep_cycle_count: 5, disturbance_count: 11 }
+    }
+  }
+  assert.deepEqual(metricsByDate([night], s => s.end, sleepMetrics)['2026-09-28'], {
+    sleep_performance_pct: 81,
+    sleep_need_min: 475, sleep_need_baseline_min: 450, sleep_debt_min: 30, sleep_need_strain_min: 10,
+    sleep_in_bed_min: 480, sleep_disturbances: 11, sleep_cycles: 5
+  })
+  const noNeed = { ...night, score: { sleep_performance_percentage: 81, sleep_needed: { need_from_sleep_debt_milli: 1 } } }
+  assert.deepEqual(sleepMetrics(noNeed).map(m => m.field), ['sleep_performance_pct'], 'no baseline, no need written')
+
+  // A nap writes its minutes asleep and nothing of the night's; unscored or empty, nothing.
+  const nap = { end: '2026-09-28T19:30:00Z', nap: true, score_state: 'SCORED', score: { sleep_performance_percentage: 12, sleep_needed: { baseline_milli: 1 }, stage_summary: { total_in_bed_time_milli: 3_000_000, total_light_sleep_time_milli: 1_800_000, total_slow_wave_sleep_time_milli: 600_000, total_rem_sleep_time_milli: 0, disturbance_count: 1 } } }
+  assert.deepEqual(sleepMetrics(nap), [{ date: '2026-09-28', field: 'nap_min', value: 40 }])
+  assert.deepEqual(sleepMetrics({ ...nap, score_state: 'PENDING_SCORE' }), [])
+  // The nap lands on the night's row without touching the night.
+  const day = metricsByDate([night, nap], s => s.end, sleepMetrics)['2026-09-28']
+  assert.equal(day.nap_min, 40)
+  assert.equal(day.sleep_performance_pct, 81)
+
+  // Cycle: energy in kcal, the day's heart rate and the steps beside the strain, on the start day.
+  const cycle = { start: '2026-09-28T12:00:00Z', end: '2026-09-29T11:30:00Z', score_state: 'SCORED', score: { strain: 9.4, kilojoule: 10460, average_heart_rate: 68, max_heart_rate: 151 }, step_count: 8234 }
+  assert.deepEqual(metricsByDate([cycle], c => c.start, cycleMetrics)['2026-09-28'], { strain: 9.4, whoop_kcal: 2500, day_avg_hr: 68, day_max_hr: 151, whoop_steps: 8234 })
+  assert.deepEqual(cycleMetrics({ ...cycle, step_count: null, score: { strain: 9.4 } }), [{ date: '2026-09-28', field: 'strain', value: 9.4 }], 'no steps for the cycle, and nothing else, writes only the strain')
+  assert.deepEqual(cycleMetrics({ ...cycle, score_state: 'PENDING_SCORE' }), [])
 })
 
 test('merging per date keeps the newest record, whatever order the API returned them in', () => {
@@ -98,8 +139,11 @@ test('a workout maps to its whoop:<id> row, with scores only once scored', () =>
   assert.deepEqual(whoopWorkoutRow(w), {
     external_id: 'whoop:a1b2', date: '2026-09-28', workout_type: 'Cycling', start_time: w.start,
     duration_min: 45.5, calories: 382, avg_hr: 140, max_hr: 171, distance_mi: 10,
-    strain: 12.3, hr_zones: [1, 5, 15, 20, 4.5, 0]
+    strain: 12.3, hr_zones: [1, 5, 15, 20, 4.5, 0], elevation_gain_ft: null
   })
+  // The climb in feet when Whoop measured one; a flat session's 0 is no figure.
+  assert.equal(whoopWorkoutRow({ ...w, score: { ...w.score, altitude_gain_meter: 64.3 } }).elevation_gain_ft, 211)
+  assert.equal(whoopWorkoutRow({ ...w, score: { ...w.score, altitude_gain_meter: 0 } }).elevation_gain_ft, null)
   const pending = whoopWorkoutRow({ ...w, score_state: 'PENDING_SCORE' })
   assert.equal(pending.calories, null)
   assert.equal(pending.avg_hr, null)

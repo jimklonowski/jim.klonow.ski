@@ -20,7 +20,7 @@ export async function protocolChangeContext(db: D1Database, asOf: string, rules:
   let health: SignalHealthRow[]
   try {
     const [jRes, hRes] = await Promise.all([
-      db.prepare('SELECT date, weight_lbs, bp_systolic, rhr, hrv FROM journal_entries WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC').bind(from, asOf).all(),
+      db.prepare(`SELECT date, weight_lbs, bp_systolic, rhr, ${PREFERRED_HRV_SQL} AS hrv FROM journal_entries WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC`).bind(from, asOf).all(),
       db.prepare('SELECT date, recovery_score, sleep_total_min FROM health_metrics WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC').bind(from, asOf).all()
     ])
     journal = (jRes.results ?? []) as unknown as SignalJournalRow[]

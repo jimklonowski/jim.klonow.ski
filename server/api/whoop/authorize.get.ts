@@ -1,5 +1,7 @@
 const WHOOP_AUTH_URL = 'https://api.prod.whoop.com/oauth/oauth2/auth'
-const SCOPES = 'offline read:recovery read:sleep read:cycles read:profile read:workout'
+// read:body_measurement (2026-12-08) is for Whoop's maximum heart rate. It has to be ticked on
+// the app in Whoop's developer dashboard too, or the consent screen refuses the whole request.
+const SCOPES = 'offline read:recovery read:sleep read:cycles read:profile read:workout read:body_measurement'
 
 export default defineEventHandler(async (event) => {
   requireOwner(event)

@@ -79,12 +79,12 @@
         <div
           v-for="w in group.rows"
           :key="w.id"
-          class="grid grid-cols-[auto_1fr] lg:grid-cols-[12.5ch_minmax(0,1fr)_7.5ch_12.5ch_11ch_8ch_12.5ch_10ch] gap-x-2.5 gap-y-1 items-baseline py-1.5 border-b border-line-row last:border-0 text-small"
+          class="grid grid-cols-[auto_1fr] lg:grid-cols-[12.5ch_minmax(0,1fr)_7.5ch_12.5ch_11ch_8ch_12.5ch_16ch] gap-x-2.5 gap-y-1 items-baseline py-1.5 border-b border-line-row last:border-0 text-small"
         >
           <!-- The stat columns are sized in `ch`, not px: a character is as wide as the row's text,
                so the columns grow with the DISPLAY picker's text size. In px, the largest size
                pushed every figure into its neighbour. Each is as wide as the longest value it
-               can hold ("1134 kcal", "⚡ 15.2", "♥ 174/193", "120.4 min"). -->
+               can hold ("1134 kcal", "⚡ 15.2", "♥ 174/193", "120.4 min", "26.2 mi ↑1,234"). -->
           <span class="text-muted uppercase">{{ formatDate(w.date, 'monthDay') }}</span>
           <span class="text-hi truncate">
             {{ w.workout_type ?? 'Workout' }}
@@ -125,7 +125,12 @@
               v-if="w.max_hr != null"
               class="text-muted"
             >/{{ w.max_hr }}</span></span>
-            <span class="text-muted text-right whitespace-nowrap">{{ w.distance_mi != null ? `${w.distance_mi} mi` : '' }}</span>
+            <!-- Distance, and beside it the feet climbed when a source measured a climb. -->
+            <span
+              class="text-muted text-right whitespace-nowrap max-lg:empty:hidden"
+              :title="w.elevation_gain_ft != null ? `${w.elevation_gain_ft.toLocaleString('en-US')} ft climbed` : undefined"
+            >{{ w.distance_mi != null ? `${w.distance_mi} mi` : ''
+            }}<template v-if="w.elevation_gain_ft != null">{{ w.distance_mi != null ? ' ' : '' }}<span aria-hidden="true">↑</span>{{ w.elevation_gain_ft.toLocaleString('en-US') }}<span class="sr-only"> ft climbed</span></template></span>
           </span>
         </div>
       </template>
@@ -172,6 +177,14 @@ const workouts = computed(() =>
 
 // Reactive (useToday): the overnight PWA used to keep yesterday as today until a reload.
 const today = useToday()
+
+// Whoop's maximum heart rate (the nightly sync keeps it in the profile store): what its zones
+// are fractions of, named in the zone tooltip. Absent until the connection grants the scope.
+const { data: profileData } = useProfile()
+const whoopMaxHr = computed(() => {
+  const n = Number(profileData.value?.whoop_max_hr)
+  return Number.isFinite(n) && n > 0 ? n : null
+})
 
 function daysAgo(date: string) {
   return diffDays(date, today.value)
@@ -291,10 +304,14 @@ function hrZone(hr: number | null): string | null {
   return null
 }
 
-/** "Whoop zones (min) z0 1 · z1 5 · …" for the heart-rate cell's tooltip; empty zones are left out. */
+/**
+ * "Whoop zones (min) z0 1 · z1 5 · … · of max 191" for the heart-rate cell's tooltip; empty zones
+ * are left out, and the maximum the zones are fractions of is named once Whoop has given it.
+ */
 function zonesTitle(zones: number[] | null | undefined): string | null {
   if (!zones?.length) return null
   const parts = zones.map((min, z) => (min ? `z${z} ${min}` : null)).filter(Boolean)
-  return parts.length ? `Whoop zones (min): ${parts.join(' · ')}` : null
+  if (!parts.length) return null
+  return `Whoop zones (min): ${parts.join(' · ')}${whoopMaxHr.value != null ? ` · of max ${whoopMaxHr.value} bpm` : ''}`
 }
 </script>

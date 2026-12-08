@@ -1,6 +1,6 @@
 import type { WhoopStatus } from '#shared/types/whoop'
-import { cycleMetric, metricsByDate, planWhoopRefreshFailure, withTokenRetry } from '#shared/utils/whoopRecords'
-import type { WhoopCycleRecord } from '#shared/utils/whoopRecords'
+import { cycleMetrics, metricsByDate, planWhoopRefreshFailure, withTokenRetry } from '#shared/utils/whoopRecords'
+import type { WhoopBodyMeasurement, WhoopCycleRecord } from '#shared/utils/whoopRecords'
 
 const WHOOP_TOKEN_URL = 'https://api.prod.whoop.com/oauth/oauth2/token'
 const WHOOP_API_BASE = 'https://api.prod.whoop.com/developer'
@@ -27,12 +27,34 @@ export async function refreshWhoopStrain(db: D1Database, lookbackMs = STRAIN_REF
     start: new Date(Date.now() - lookbackMs).toISOString(),
     maxPages: 1
   })
-  const byDate = metricsByDate(cycles, c => c.start, cycleMetric)
+  // Strain, and with it the cycle's steps, energy and heart rate (migration 0027).
+  const byDate = metricsByDate(cycles, c => c.start, cycleMetrics)
   const dates: string[] = []
   for (const [date, fields] of Object.entries(byDate)) {
     if (await upsertHealthMetrics(db, date, fields)) dates.push(date)
   }
   return dates.sort()
+}
+
+/** The profile key Whoop's maximum heart rate is kept under (the basis of its zones). */
+export const WHOOP_MAX_HR_KEY = 'whoop_max_hr'
+
+/**
+ * Reads Whoop's body measurement and keeps its maximum heart rate in the profile store; returns
+ * it, or null when Whoop has none. The scope (read:body_measurement) was added to the grant on
+ * 2026-12-08: a connection made before then is refused here until it is reconnected, and the
+ * caller treats that as "not yet", not as a failed sync.
+ */
+export async function refreshWhoopMaxHr(db: D1Database): Promise<number | null> {
+  const body = await whoopFetchOne<WhoopBodyMeasurement>(db, '/v2/user/measurement/body')
+  const maxHr = body?.max_heart_rate
+  if (typeof maxHr !== 'number' || !Number.isFinite(maxHr) || maxHr <= 0) return null
+  await db.prepare(`
+    INSERT INTO profile (key, value, updated_at) VALUES (?1, ?2, ?3)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    WHERE profile.value != excluded.value
+  `).bind(WHOOP_MAX_HR_KEY, String(Math.round(maxHr)), new Date().toISOString()).run()
+  return Math.round(maxHr)
 }
 
 export interface WhoopTokens {
@@ -238,7 +260,7 @@ interface WhoopPage<T> {
  * down for a few days used to come back and silently leave the gap unfilled. `maxPages` bounds
  * the worst case, and a repeated or empty token ends the walk.
  */
-export async function whoopFetchAll<T>(db: D1Database, path: string, opts: { start?: string, maxPages?: number } = {}): Promise<T[]> {
+export async function whoopFetchAll<T>(db: D1Database, path: string, opts: { start?: string, end?: string, maxPages?: number } = {}): Promise<T[]> {
   const records: T[] = []
   const seenTokens = new Set<string>()
   let nextToken: string | undefined
@@ -246,6 +268,7 @@ export async function whoopFetchAll<T>(db: D1Database, path: string, opts: { sta
   for (let page = 0; page < (opts.maxPages ?? MAX_PAGES); page++) {
     const params = new URLSearchParams({ limit: String(PAGE_LIMIT) })
     if (opts.start) params.set('start', opts.start)
+    if (opts.end) params.set('end', opts.end)
     if (nextToken) params.set('nextToken', nextToken)
 
     // The token is read per page: a refresh on an earlier page is picked up by the next.

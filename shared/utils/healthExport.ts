@@ -7,8 +7,10 @@
 // several — so the counts and energies (steps, kcal, water) are SUMMED over a date's points,
 // while readings (weight, rates, saturation, waist) keep the day's last, blood pressure is the
 // mean of the day's first session (bpSession below), and sleep keeps the
-// day's longest session (sleepSession below). Units follow the phone's settings, so each branch
-// converts what it might be sent.
+// day's longest session (sleepSession below). The readings the watch samples all day or night
+// (gait, walking heart rate, cardio recovery, breathing disturbances — migration 0027) are the
+// MEAN of the date's points, so the day's figure is the same whatever the export interval.
+// Units follow the phone's settings, so each branch converts what it might be sent.
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
 import type { Vitals } from './vitalsUpsert.ts'
@@ -41,7 +43,28 @@ export interface HealthMetricsIn {
   sleep_end?: string
   /** Always 'health' here; the upsert ranks it against Whoop's night (server/utils/db.ts). */
   sleep_source?: SleepSource
+  /** Migration 0027. Minutes in daylight are summed; the rest are the day's mean (MEAN_DECIMALS). */
+  daylight_min?: number
+  breathing_disturbances?: number
+  walking_hr_avg?: number
+  cardio_recovery_bpm?: number
+  walking_speed_mph?: number
+  walking_step_length_in?: number
+  walking_asymmetry_pct?: number
+  walking_double_support_pct?: number
 }
+
+/** The fields whose day value is the mean of the date's points, and the decimals each keeps. */
+const MEAN_DECIMALS = {
+  breathing_disturbances: 1,
+  walking_hr_avg: 0,
+  cardio_recovery_bpm: 0,
+  walking_speed_mph: 2,
+  walking_step_length_in: 1,
+  walking_asymmetry_pct: 1,
+  walking_double_support_pct: 1
+} as const satisfies Partial<Record<keyof HealthMetricsIn, number>>
+type MeanField = keyof typeof MEAN_DECIMALS
 
 export interface ParsedHealthExport {
   byDate: Record<string, Vitals>
@@ -54,6 +77,9 @@ const LBS_PER_KG = 2.20462
 const IN_PER_CM = 1 / 2.54
 const OZ_PER_ML = 1 / 29.5735
 const KCAL_PER_KJ = 1 / 4.184
+const MPH_PER_KPH = 0.621371
+const MPH_PER_MPS = 2.23694
+const IN_PER_M = 39.3701
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 const hoursToMin = (qty: number) => Math.round(qty * 60)
@@ -66,6 +92,47 @@ function toOz(qty: number, units?: string): number {
   if (u === 'ml' || u === 'milliliter' || u === 'milliliters') return qty * OZ_PER_ML
   if (u === 'l' || u === 'liter' || u === 'liters') return qty * 1000 * OZ_PER_ML
   return qty
+}
+
+/** km/hr and m/s → mph; "mi/hr" (and anything unknown) is taken as miles an hour. */
+function toMph(qty: number, units?: string): number {
+  const u = (units ?? '').toLowerCase().replace(/\s/g, '')
+  if (u === 'km/hr' || u === 'km/h' || u === 'kph') return qty * MPH_PER_KPH
+  if (u === 'm/s') return qty * MPH_PER_MPS
+  return qty
+}
+/** cm and m → inches; "in" (and anything unknown) is taken as inches. */
+function toInches(qty: number, units?: string): number {
+  if (isCm(units)) return qty * IN_PER_CM
+  return /^m$/i.test(units ?? '') ? qty * IN_PER_M : qty
+}
+/** Hours and seconds → minutes; "min" (and anything unknown) is taken as minutes. */
+function toMinutes(qty: number, units?: string): number {
+  const u = (units ?? '').toLowerCase()
+  if (u === 'hr' || u === 'h') return qty * 60
+  if (u === 's' || u === 'sec') return qty / 60
+  return qty
+}
+
+/** The percentages whose real values are never at or under 1 %, so a value there is a fraction. */
+const UNAMBIGUOUS_PERCENTS = new Set(['walking_double_support_percentage', 'blood_oxygen_saturation', 'oxygen_saturation', 'body_fat_percentage'])
+
+/**
+ * Whether this delivery writes percentages as fractions (0.28) or as percent (28). Most of them
+ * say so themselves — a double-support share or a blood oxygen at or under 1 can only be a
+ * fraction — but walking asymmetry cannot: a steady walker's day really is a fraction of one
+ * percent, so 0.4 is either 0.4 % or 40 %. It takes the form the delivery's other percentages
+ * are in, and is read as percent when none of them came with it.
+ */
+function percentsAreFractions(metrics: HealthExportMetric[]): boolean {
+  for (const metric of metrics) {
+    if (!UNAMBIGUOUS_PERCENTS.has(metric.name)) continue
+    for (const point of metric.data ?? []) {
+      const qty = qtyOf(point)
+      if (qty != null && qty > 0) return qty <= 1
+    }
+  }
+  return false
 }
 
 /** The point's reading: Health Auto Export has used both `qty` and `value`. */
@@ -201,6 +268,9 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
   const sleepChosen: Record<string, number> = {}
   /** Each date's blood-pressure points, averaged once every metric has been read. */
   const bpPoints: Record<string, { sys: BpPoint[], dia: BpPoint[] }> = {}
+  /** Each date's points of the fields that are a day's mean (MEAN_DECIMALS). */
+  const meanPoints: Record<string, Partial<Record<MeanField, number[]>>> = {}
+  const fractions = percentsAreFractions(metrics)
 
   for (const metric of metrics) {
     const { name, units, data } = metric
@@ -213,8 +283,12 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
       const h = (healthByDate[dateStr] ??= {})
       const qty = qtyOf(point)
       /** Counts and energies accumulate over a date's points. */
-      const add = (field: 'steps' | 'active_kcal' | 'basal_kcal' | 'dietary_water_oz', amount: number) => {
+      const add = (field: 'steps' | 'active_kcal' | 'basal_kcal' | 'dietary_water_oz' | 'daylight_min', amount: number) => {
         h[field] = (h[field] ?? 0) + amount
+      }
+      /** Sampled readings are collected, and the day's mean written once every point is in. */
+      const sample = (field: MeanField, value: number) => {
+        ((meanPoints[dateStr] ??= {})[field] ??= []).push(value)
       }
 
       switch (name) {
@@ -310,6 +384,32 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
         case 'dietary_water':
           if (qty != null) add('dietary_water_oz', toOz(qty, units))
           break
+
+        // --- migration 0027: named as Health Auto Export names them, the label in snake_case ---
+        case 'time_in_daylight':
+          if (qty != null) add('daylight_min', toMinutes(qty, units))
+          break
+        case 'breathing_disturbances':
+          if (qty != null) sample('breathing_disturbances', qty)
+          break
+        case 'walking_heart_rate_average':
+          if (qty != null) sample('walking_hr_avg', qty)
+          break
+        case 'cardio_recovery':
+          if (qty != null) sample('cardio_recovery_bpm', qty)
+          break
+        case 'walking_speed':
+          if (qty != null) sample('walking_speed_mph', toMph(qty, units))
+          break
+        case 'walking_step_length':
+          if (qty != null) sample('walking_step_length_in', toInches(qty, units))
+          break
+        case 'walking_asymmetry_percentage':
+          if (qty != null) sample('walking_asymmetry_pct', fractions ? qty * 100 : qty)
+          break
+        case 'walking_double_support_percentage':
+          if (qty != null) sample('walking_double_support_pct', qty <= 1 ? qty * 100 : qty)
+          break
       }
     }
   }
@@ -319,6 +419,15 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
     if (h.active_kcal != null) h.active_kcal = round1(h.active_kcal)
     if (h.basal_kcal != null) h.basal_kcal = round1(h.basal_kcal)
     if (h.dietary_water_oz != null) h.dietary_water_oz = round1(h.dietary_water_oz)
+    if (h.daylight_min != null) h.daylight_min = round1(h.daylight_min)
+  }
+  // The sampled readings: each date's mean, to the decimals the field keeps.
+  for (const [date, fields] of Object.entries(meanPoints)) {
+    const h = (healthByDate[date] ??= {})
+    for (const [field, values] of Object.entries(fields) as Array<[MeanField, number[]]>) {
+      const scale = 10 ** MEAN_DECIMALS[field]
+      h[field] = Math.round(values.reduce((s, v) => s + v, 0) / values.length * scale) / scale
+    }
   }
   // Each date's blood pressure: the mean of its first session, and the readings behind it for
   // the webhook's correction of a value an earlier, shorter delivery left (bpRefinement).

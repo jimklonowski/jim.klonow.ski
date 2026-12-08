@@ -29,6 +29,21 @@ interface Workout {
   avg_hr: number | null
   max_hr: number | null
   distance_mi: number | null
+  elevation_gain_ft: number | null
+}
+
+const FEET_PER_METER = 3.28084
+
+/**
+ * The session's climb in feet from Health Auto Export's `elevationUp` ({ qty, units }): metres
+ * are converted, feet (and a bare number) are taken as feet. A flat session, which reads 0, has
+ * no figure.
+ */
+function climbFeet(v: unknown): number | null {
+  const qty = numOrQty(v)
+  if (qty == null || qty <= 0) return null
+  const units = v && typeof v === 'object' ? String((v as Record<string, unknown>).units ?? '').toLowerCase() : ''
+  return Math.round(units === 'm' || units === 'meter' || units === 'meters' ? qty * FEET_PER_METER : qty)
 }
 
 // Handles both `{ activeEnergyBurned: 450 }` and `{ activeEnergyBurned: { qty: 450 } }` shapes
@@ -86,7 +101,8 @@ export default defineEventHandler(async (event) => {
       calories: calories != null ? Math.round(calories) : null,
       avg_hr: avgHr != null ? Math.round(avgHr) : null,
       max_hr: maxHr != null ? Math.round(maxHr) : null,
-      distance_mi: distance != null ? Math.round(distance * 10) / 10 : null
+      distance_mi: distance != null ? Math.round(distance * 10) / 10 : null,
+      elevation_gain_ft: climbFeet(w.elevationUp)
     })
   }
 
