@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import type { z } from 'zod'
-import { zQuickMeal, zQuickWater, zSodaAdd } from '#shared/utils/schemas'
+import { zDoseTap, zQuickMeal, zQuickWater, zSodaAdd } from '#shared/utils/schemas'
 import { appendTapSql } from '#shared/utils/journalRemove'
 import { hydrationOz, isSodaEntry, sodasOnly } from '#shared/utils/drinks'
 import { isLabelFigure, lookupEstimate, type MealSlot } from '#shared/utils/nutrition'
@@ -10,18 +10,21 @@ import { localTimeNow, localToday } from '#shared/utils/time'
 import { WATER_DEFAULT_CUP_OZ, WATER_DEFAULT_GOAL_OZ, waterSetting } from '#shared/utils/water'
 import type { SodaEntry, WaterEntry } from '#shared/types/journal'
 
-// The quick-log endpoint (audit #43 item 69): `POST /api/quick/{water|soda|meal}` for an iOS
+// The quick-log endpoint (audit #43 item 69): `POST /api/quick/{water|soda|meal|dose}` for an iOS
 // Shortcut, an NFC tag, the Action Button or a Watch complication — callers with no browser and
 // no session. The credential is its own secret, `Authorization: Bearer <QUICK_TOKEN>`: never the
 // cookie key, never the webhook's token, so the phone holds a credential that can do exactly
-// three things. With the secret unset the route answers 404, like the calendar feed.
+// four things. With the secret unset the route answers 404, like the calendar feed.
 //
 // It writes what the site's own quick buttons write, by the same statements (the json_insert
 // append of soda.post.ts / water.post.ts, the json_set of meal.post.ts), always to the real
 // database and audited as the owner. A body is optional: water with no `oz` pours the profile's
 // cup, soda with no `drink` repeats the last soda. A meal must already have LABEL figures — the
 // code library or a hand entry — so a tap can never start a model estimate or leave a meal
-// without figures. The answer carries `message`, one line for the Shortcut to show.
+// without figures. A dose (audit #44 item 72) with no body logs everything the schedule has due
+// now, at the schedule's amounts; `{"compound": "Isotretinoin"}` logs one dose of that compound —
+// a tag on the bottle (server/utils/doseLog.ts). The answer carries `message`, one line for the
+// Shortcut to show.
 
 /** How far back the last soda is looked for. */
 const LAST_SODA_DAYS = 60
@@ -66,13 +69,19 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, message: 'Unauthorized' })
   }
   const kind = getRouterParam(event, 'kind')
-  if (!isQuickKind(kind)) throw createError({ statusCode: 404, message: 'Quick-log takes water, soda or meal' })
+  if (!isQuickKind(kind)) throw createError({ statusCode: 404, message: 'Quick-log takes water, soda, meal or dose' })
 
   // The token is the owner's: the writes go to the real database and into the audit log, as
   // the owner's own taps on the site do (getDb and recordAudit read this).
   const now = Math.floor(Date.now() / 1000)
   event.context.auth = { role: 'owner', inviteId: null, issuedAt: now, startedAt: now }
   const db = getDb(event)
+
+  if (kind === 'dose') {
+    const body = await quickBody(event, zDoseTap)
+    const result = await logDoseTap(event, { date: body.date ?? localToday(), time: body.time ?? localTimeNow(), compound: body.compound, source: 'quick-log' })
+    return { ok: true, kind, ...result }
+  }
 
   if (kind === 'water') {
     const body = await quickBody(event, zQuickWater)

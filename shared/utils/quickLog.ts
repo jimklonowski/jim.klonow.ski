@@ -1,6 +1,6 @@
-// The quick-log endpoint's decisions (audit #43 item 69): `POST /api/quick/{water|soda|meal}`
+// The quick-log endpoint's decisions (audit #43 item 69): `POST /api/quick/{water|soda|meal|dose}`
 // is what an iOS Shortcut, an NFC tag or the Action Button calls — no browser, no session, its
-// own bearer token. The route (server/api/quick/[kind].post.ts) does the writes; what it logs
+// own bearer token. (`dose` joined in audit #44 item 72; what it logs is decided in ./dueDoses.ts.) The route (server/api/quick/[kind].post.ts) does the writes; what it logs
 // when the caller says little, and the one line it answers with, are decided here so they can be
 // tested. Every default mirrors the site's own quick buttons: + CUP pours the profile's cup,
 // + SODA repeats the last soda.
@@ -9,7 +9,7 @@
 import { mealKey } from './mealKey.ts'
 import { MEAL_SLOT_LABELS, slotForTime, type MealEstimate, type MealSlot } from './nutrition.ts'
 
-export const QUICK_KINDS = ['water', 'soda', 'meal'] as const
+export const QUICK_KINDS = ['water', 'soda', 'meal', 'dose'] as const
 export type QuickKind = typeof QUICK_KINDS[number]
 
 export function isQuickKind(v: unknown): v is QuickKind {

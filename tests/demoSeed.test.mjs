@@ -144,6 +144,8 @@ test('every table a demo session can write is one the reset reseeds or empties',
     const re = /\b(?:INSERT (?:OR \w+ )?INTO|DELETE FROM)\s+(\w+)|\bUPDATE (\w+) SET|audit(?:edDelete|Before)\(event, '(\w+)'|\btable: '(\w+)'/g
     for (const m of src.matchAll(re)) named.add(m[1] ?? m[2] ?? m[3] ?? m[4])
     if (/appendTapSql\(/.test(src)) named.add('journal_entries')
+    // The one-tap dose log writes through server/utils/doseLog.ts (APPEND_DOSE_SQL): the same table.
+    if (/logDoseTap\(/.test(src)) named.add('journal_entries')
     const written = [...named].filter(t => tables.has(t))
     // A read-only endpoint behind requireRole(…'demo') names no table to write, and that is fine;
     // one behind requireWriteAccess always writes, so naming none means this scan went blind.

@@ -1,4 +1,5 @@
 import type { JournalEntry, PeptideEntry, ReconstitutionEntry, SodaEntry, Vial, WaterEntry } from '#shared/types/journal'
+import { doseDefaults, oppositeSite } from '#shared/utils/dueDoses'
 
 // The row shapes live in shared/types/journal.ts (the server reads the same rows); re-exported
 // so the pages' existing `~/data/journal` imports keep working.
@@ -273,36 +274,10 @@ export function isInjectedSite(site: string): boolean {
   return !!site && !NON_INJECTED_SITES.has(site)
 }
 
-/** The mirror of a bilateral site (left_glute → right_glute); unsided sites pass through. */
-export function oppositeSite(site: string): string {
-  if (site.startsWith('left_')) return `right_${site.slice('left_'.length)}`
-  if (site.startsWith('right_')) return `left_${site.slice('right_'.length)}`
-  return site
-}
-
-/**
- * What a new dose row picks up when its compound is chosen: the amount and unit that compound
- * was last logged at, and the mirror of its last site (the same rotation copy-from-previous
- * applies). The row used to stay at its blank 'mg', so "hCG 250" saved as 250 mg — dropped by
- * the exposure model and read as ~2.3M IU by the vial inventory, while adherence still counted
- * it (audit #43 item 8); the amount joined in item 52, since a protocol dose is the same dose
- * nearly every time. The last dose before `date` when there is one, since a back-filled day
- * should read like its own time; otherwise the newest. `entries` oldest first, as the journal
- * list comes.
- */
-export function doseDefaults(entries: readonly JournalEntry[], compound: string, date: string): { dose: number, unit: PeptideEntry['unit'], site: string } | null {
-  if (!compound) return null
-  const of = (p: PeptideEntry) => ({ dose: p.dose, unit: p.unit, site: oppositeSite(p.site ?? '') })
-  let latest: PeptideEntry | null = null
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const e = entries[i]!
-    const dose = e.peptides?.findLast(p => p.compound === compound && p.unit)
-    if (!dose) continue
-    latest ??= dose
-    if (e.date < date) return of(dose)
-  }
-  return latest ? of(latest) : null
-}
+// The mirror of a site and what a fresh dose row picks up from the compound's last dose live in
+// shared/utils/dueDoses.ts since the one-tap dose log (audit #44 item 72): the server logs with
+// the same defaults the day editor fills in.
+export { doseDefaults, oppositeSite }
 
 /** A compound name with its whitespace tidied: trimmed, inner runs as one space. */
 const tidyCompound = (name: string) => name.trim().replace(/\s+/g, ' ')

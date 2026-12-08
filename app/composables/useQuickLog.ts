@@ -1,4 +1,5 @@
-import type { SodaEntry, WaterEntry } from '#shared/types/journal'
+import type { PeptideEntry, SodaEntry, WaterEntry } from '#shared/types/journal'
+import { EMPTY_DUE_PLAN, duePlan as duePlanOf, type DuePlan } from '#shared/utils/dueDoses'
 import { WATER_DEFAULT_CUP_OZ, WATER_DEFAULT_GOAL_OZ, waterSetting, waterTotals } from '#shared/utils/water'
 import { lastSoda as lastSodaOf, quickAddLabel } from '#shared/utils/soda'
 import { hydrationOz, sodasOnly } from '#shared/utils/drinks'
@@ -18,6 +19,13 @@ export async function useQuickLog() {
   const today = useToday()
   const journalRes = useJournalEntries()
   const profileRes = useProfile()
+  // The schedule, for the DUE chips (audit #44 item 72). Not awaited: the chips fill in when it
+  // and the cycles arrive, and both are stores the page already shares by key.
+  const protocolRes = useProtocol()
+  const cyclesRes = useCycles()
+  // The time of day "due now" is read against; moved on while the page stays open.
+  const clock = ref(localTimeNow())
+  if (import.meta.client) useIntervalFn(() => (clock.value = localTimeNow()), 30_000)
   const [{ data }, { data: profileData }] = await Promise.all([journalRes, profileRes])
 
   const entries = computed(() => data.value ?? [])
@@ -50,7 +58,7 @@ export async function useQuickLog() {
   }
 
   // The shared local mirror (app/utils/journalPatch.ts) — the same one the widgets use.
-  const patchToday = (patch: Partial<{ sodas: SodaEntry[], water: WaterEntry[] }>) => patchJournalDay(data, today.value, patch)
+  const patchToday = (patch: Partial<{ sodas: SodaEntry[], water: WaterEntry[], peptides: PeptideEntry[] }>) => patchJournalDay(data, today.value, patch)
 
   const addingSoda = ref(false)
   const addingWater = ref(false)
@@ -114,5 +122,47 @@ export async function useQuickLog() {
     }
   }
 
-  return { sodaLabel, sodaDrink, sodaSize, sodaReady, sodasToday, sodasOn, cupOz, goalOz, waterOzToday, watersToday, waterOn, addingSoda, addingWater, addSoda, addWater }
+  // --- doses: what the schedule has due today and is not logged yet (shared/utils/dueDoses.ts) ---
+  // Nothing until the journal, the schedule and the cycles have all arrived: a plan made from
+  // half of them would offer a scheduled compound as a "usual" one, or miss a cycle's dose.
+  const duePlan = computed<DuePlan>(() => {
+    if (data.value == null || protocolRes.data.value == null || cyclesRes.data.value == null) return EMPTY_DUE_PLAN
+    return duePlanOf({ rules: effectiveRules(cyclesRes.data.value, protocolRes.rules.value), entries: entries.value, date: today.value, time: clock.value })
+  })
+  /** The dose tap in flight: '' = everything due, a compound = that one, null = none. */
+  const loggingDose = ref<string | null>(null)
+
+  /**
+   * One tap on the dose log: everything due now, or one dose of `compound`. The server decides
+   * what is logged from the schedule and the log as they stand (the same reading as the chips)
+   * and answers with the day's doses. Needs the network: a dose is not kept in the outbox — its
+   * amount and site come from the server's reading, and a dose logged twice is not a pour.
+   */
+  async function addDoses(compound?: string) {
+    if (loggingDose.value != null || data.value == null) return
+    loggingDose.value = compound ?? ''
+    const date = today.value
+    const time = localTimeNow()
+    clock.value = time
+    try {
+      const res = await $fetch<{ peptides: PeptideEntry[], appended: PeptideEntry[], message: string }>('/api/journal/dose', {
+        method: 'POST',
+        body: { date, time, compound }
+      })
+      patchJournalDay(data, date, { peptides: res.peptides })
+      flushPending()
+      toast.add(res.appended.length
+        ? { title: res.appended.length === 1 ? 'Dose logged' : `${res.appended.length} doses logged`, description: res.message, color: 'success', icon: 'i-lucide-check' }
+        : { title: 'Nothing logged', description: res.message, color: 'warning' })
+      await refreshNuxtData('overview')
+    }
+    catch (err) {
+      toast.add({ title: 'Failed to log the dose', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
+    }
+    finally {
+      loggingDose.value = null
+    }
+  }
+
+  return { sodaLabel, sodaDrink, sodaSize, sodaReady, sodasToday, sodasOn, cupOz, goalOz, waterOzToday, watersToday, waterOn, addingSoda, addingWater, addSoda, addWater, duePlan, loggingDose, addDoses }
 }

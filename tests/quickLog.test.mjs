@@ -6,11 +6,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { QUICK_MEAL_ATTEMPTS, QUICK_MEAL_SQL, isQuickKind, quickMealMessage, quickMealPlan, quickSodaMessage, quickWaterMessage } from '../shared/utils/quickLog.ts'
 import { zQuickMeal, zQuickWater, zSodaAdd } from '../shared/utils/schemas.ts'
 
-test('the three kinds, and nothing else', () => {
+test('the four kinds, and nothing else', () => {
   assert.equal(isQuickKind('water'), true)
   assert.equal(isQuickKind('soda'), true)
   assert.equal(isQuickKind('meal'), true)
-  assert.equal(isQuickKind('dose'), false)
+  assert.equal(isQuickKind('dose'), true) // audit #44 item 72; tests/dueDoses.test.mjs
+  assert.equal(isQuickKind('vitals'), false)
   assert.equal(isQuickKind(undefined), false)
 })
 

@@ -177,6 +177,14 @@
                 @click="copyFromPrevious"
               >copy {{ formatDate(prevDosedEntry.date, 'monthDay').toLowerCase() }}</button>
               <button
+                v-if="canEdit && dueRows.length"
+                type="button"
+                class="text-accent hover:text-accent-hover cursor-pointer"
+                data-add-due
+                :title="`Add what the schedule has due${form.date === editorToday ? ' now' : ' that day'}: ${dueRows.map(d => dueDoseLabel(d, false)).join(', ')} — rows to check, saved with the day`"
+                @click="addDue"
+              >+ due ({{ dueRows.length }})</button>
+              <button
                 v-if="canEdit"
                 type="button"
                 class="text-accent hover:text-accent-hover cursor-pointer"
@@ -1194,6 +1202,27 @@ const nextEntry = computed(() => {
 const prevDosedEntry = computed(() =>
   allEntries.value?.filter(e => e.date < dateParam.value && e.peptides?.length).at(-1) ?? null
 )
+
+// "+ due": the doses the schedule calls for on the form's day that the form does not hold yet,
+// as rows to check (audit #44 item 72, shared/utils/dueDoses.ts) — the schedule's amount, the
+// mirror of the last site. Today's get the time now and leave out what is usually taken later
+// in the day, as the home chips do; a back-filled day gets each compound's usual time. The
+// schedule and the cycles are read only by a session that can edit, and not awaited.
+const dueProtocol = canEdit.value ? useProtocol() : null
+const dueCycles = canEdit.value ? useCycles() : null
+const editorToday = useToday()
+const dueRows = computed(() => {
+  if (!dueProtocol?.data.value || !dueCycles?.data.value || !allEntries.value) return []
+  const onToday = form.date === editorToday.value
+  const entries = [...allEntries.value.filter(e => e.date !== form.date), { date: form.date, peptides: form.peptides }].sort((a, b) => a.date.localeCompare(b.date))
+  return duePlan({ rules: effectiveRules(dueCycles.data.value, dueProtocol.rules.value), entries, date: form.date, time: onToday ? localTimeNow() : null }).due.filter(d => d.now)
+})
+function addDue() {
+  const onToday = form.date === editorToday.value
+  for (const d of dueRows.value) {
+    form.peptides.push({ time: onToday ? localTimeNow() : d.usualTime ?? '', compound: d.compound, dose: d.dose, unit: d.unit, site: d.site || 'left_glute' })
+  }
+}
 
 // Sides alternate day to day, so each copied dose lands on the mirror of that day's site
 // (left_glute → right_glute); unsided routes copy as-is. Rows already typed stay (copyDoses).

@@ -175,6 +175,15 @@
           No doses logged {{ dayWord }}.
         </p>
 
+        <!-- What the schedule has due and is not logged yet, one tap each (item 72). Today
+             only: scrubbed back, the day's entry is the way to add a dose. -->
+        <HomeDueDoses
+          v-if="quickLog && isToday"
+          :plan="duePlanNow"
+          :busy="loggingDose"
+          @log="logDose"
+        />
+
         <!-- Protein, water and soda as aligned meters with their one-tap buttons, then the day's
              calories — the food line, the WATER bar and the + SODA / + CUP row folded into one
              block (Jim 2026-10-29). All of it follows the vitals ‹ ›; the buttons always log today. -->
@@ -381,6 +390,7 @@ import { weightTrend } from '#shared/utils/weightTrend'
 import { REPO_URL } from '#shared/utils/site'
 import { wardrobeOf } from '#shared/utils/tickerWardrobe'
 import { groupDoses } from '#shared/utils/doseGroups'
+import { EMPTY_DUE_PLAN } from '#shared/utils/dueDoses'
 import { dayNutrition, type EstimateIndex } from '#shared/utils/nutrition'
 import { proteinTargetFor, proteinTargetNote } from '#shared/utils/proteinTarget'
 import { iuEquivalentLabel } from '#shared/utils/peptideCalc'
@@ -424,6 +434,10 @@ const addWater = () => {
   resetDay()
   return quickLog?.addWater()
 }
+// The DUE chips under the day's doses: what the schedule has due today, one tap each.
+const duePlanNow = computed(() => quickLog?.duePlan.value ?? EMPTY_DUE_PLAN)
+const loggingDose = computed(() => quickLog?.loggingDose.value ?? null)
+const logDose = (compound: string | null) => quickLog?.addDoses(compound ?? undefined)
 // The meal figures and the protein target behind the INTAKE block's PROTEIN meter. The
 // estimates endpoint returns nothing for the doctor and the profile is a full-access read, so
 // both are skipped for roles that don't get food (and for guests, who have no session).

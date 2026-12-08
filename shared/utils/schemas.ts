@@ -257,6 +257,16 @@ export const zQuickMeal = z.object({
   slot: zMealSlot.optional()
 })
 
+// One tap on the dose log (audit #44 item 72, shared/utils/dueDoses.ts): the home page's DUE
+// chips and `POST /api/quick/dose`. No compound = everything the schedule has due now; a compound
+// = one dose of it (an NFC tag on a bottle). A blank compound is none: a Shortcut sends its
+// empty text field as "".
+export const zDoseTap = z.object({
+  date: zIsoDate.optional(),
+  time: zClockTime.optional(),
+  compound: z.preprocess(v => (typeof v === 'string' && v.trim() === '' ? undefined : v), zText(80).optional())
+})
+
 export const zWaterRemove = z.object({
   date: zIsoDate,
   index: z.coerce.number().int().min(0),
