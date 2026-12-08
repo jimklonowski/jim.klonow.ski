@@ -161,6 +161,37 @@ export interface HealthMetricsEntry {
    * night. Null on rows from before the column, which were all Apple Health's.
    */
   sleep_source: SleepSource | null
+  /**
+   * Migration 0027 — Apple Health's, through the webhook: the watch's nightly breathing
+   * disturbances, the walking heart rate average, cardio recovery (bpm dropped in the first
+   * minute after a workout), minutes in daylight, and the day's mean gait readings.
+   */
+  breathing_disturbances: number | null
+  walking_hr_avg: number | null
+  cardio_recovery_bpm: number | null
+  daylight_min: number | null
+  walking_speed_mph: number | null
+  walking_step_length_in: number | null
+  walking_asymmetry_pct: number | null
+  walking_double_support_pct: number | null
+  /** Whoop's own resting heart rate and HRV (RMSSD — the journal row's `hrv` is Apple's SDNN). */
+  whoop_rhr: number | null
+  whoop_hrv_ms: number | null
+  /** What Whoop says the night needed: the total, and its baseline, sleep-debt and strain parts. */
+  sleep_need_min: number | null
+  sleep_need_baseline_min: number | null
+  sleep_debt_min: number | null
+  sleep_need_strain_min: number | null
+  /** Whoop's night: time in bed, disturbances, sleep cycles; and the day's latest nap, in minutes asleep. */
+  sleep_in_bed_min: number | null
+  sleep_disturbances: number | null
+  sleep_cycles: number | null
+  nap_min: number | null
+  /** Whoop's cycle (wake to wake, filed on the day it started): steps, energy, average and max heart rate. */
+  whoop_steps: number | null
+  whoop_kcal: number | null
+  day_avg_hr: number | null
+  day_max_hr: number | null
 }
 
 export type SleepSource = 'health' | 'whoop'
@@ -179,6 +210,8 @@ export interface WorkoutEntry {
   /** Whoop's strain for the session and its minutes in heart-rate zones 0–5 (migration 0016); null from Apple. */
   strain: number | null
   hr_zones: number[] | null
+  /** Feet climbed in the session (migration 0027), from whichever source measured it. */
+  elevation_gain_ft: number | null
   /** Which trackers recorded this session (e.g. ['apple', 'whoop']) — merged server-side. */
   sources: string[]
 }

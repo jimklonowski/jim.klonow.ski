@@ -139,6 +139,19 @@ export function parseProgressPhotoRow(row: Record<string, unknown>) {
   }
 }
 
+/**
+ * The day's HRV as every reader of the journal sees it: Whoop's overnight figure when it has one
+ * for the date, else the journal row's own (Apple Health's, or one typed in). Apple's readings
+ * are thin — a handful of spot samples, some days none — where Whoop measures every night
+ * (Jim, 2026-12-08). The two are different statistics (Whoop's is RMSSD, Apple's SDNN), so a day
+ * is one or the other, never a blend; the stored journal value is left as it is, and a save from
+ * the day's form keeps it (the three-way merge sees the field as untouched).
+ *
+ * Select it `AS hrv` in a query that names its columns, or `AS preferred_hrv` beside a
+ * `SELECT *` — parseJournalRow reads either.
+ */
+export const PREFERRED_HRV_SQL = 'COALESCE((SELECT CAST(ROUND(h.whoop_hrv_ms) AS INTEGER) FROM health_metrics h WHERE h.date = journal_entries.date), journal_entries.hrv)'
+
 export function parseJournalRow(row: Record<string, unknown>) {
   return {
     date: row.date as string,
@@ -146,7 +159,7 @@ export function parseJournalRow(row: Record<string, unknown>) {
     bp_systolic: (row.bp_systolic as number | null) ?? null,
     bp_diastolic: (row.bp_diastolic as number | null) ?? null,
     rhr: (row.rhr as number | null) ?? null,
-    hrv: (row.hrv as number | null) ?? null,
+    hrv: (row.preferred_hrv as number | null | undefined) ?? (row.hrv as number | null) ?? null,
     peptides: JSON.parse((row.peptides as string) || '[]'),
     reconstitutions: JSON.parse((row.reconstitutions as string) || '[]'),
     food: JSON.parse((row.food as string) || '{}'),
@@ -205,9 +218,26 @@ export function parseHealthMetricsRow(row: Record<string, unknown>): HealthMetri
     sleep_consistency_pct: (row.sleep_consistency_pct as number | null | undefined) ?? null,
     sleep_efficiency_pct: (row.sleep_efficiency_pct as number | null | undefined) ?? null,
     // Migration 0019: which device the night came from.
-    sleep_source: (row.sleep_source as SleepSource | null | undefined) ?? null
+    sleep_source: (row.sleep_source as SleepSource | null | undefined) ?? null,
+    // Migration 0027: the readings both feeds already carried.
+    ...Object.fromEntries(HEALTH_EXTRA_FIELDS.map(f => [f, (row[f] as number | null | undefined) ?? null])) as Record<HealthExtraField, number | null>
   }
 }
+
+/**
+ * Migration 0027's columns, all numbers: Apple Health's breathing disturbances, walking heart
+ * rate, cardio recovery, daylight and gait; Whoop's resting heart rate and HRV, the night's need
+ * and how it went, the nap, and the cycle's steps, energy and heart rate.
+ */
+export const HEALTH_EXTRA_FIELDS = [
+  'breathing_disturbances', 'walking_hr_avg', 'cardio_recovery_bpm', 'daylight_min',
+  'walking_speed_mph', 'walking_step_length_in', 'walking_asymmetry_pct', 'walking_double_support_pct',
+  'whoop_rhr', 'whoop_hrv_ms',
+  'sleep_need_min', 'sleep_need_baseline_min', 'sleep_debt_min', 'sleep_need_strain_min',
+  'sleep_in_bed_min', 'sleep_disturbances', 'sleep_cycles', 'nap_min',
+  'whoop_steps', 'whoop_kcal', 'day_avg_hr', 'day_max_hr'
+] as const satisfies ReadonlyArray<keyof HealthMetricsEntry>
+type HealthExtraField = (typeof HEALTH_EXTRA_FIELDS)[number]
 
 export const HEALTH_METRIC_FIELDS = [
   'vo2_max', 'body_fat_pct', 'lean_body_mass_lbs',
@@ -216,7 +246,8 @@ export const HEALTH_METRIC_FIELDS = [
   'steps', 'active_kcal', 'basal_kcal', 'resp_rate', 'spo2_pct', 'waist_in', 'dietary_water_oz',
   'sleep_start', 'sleep_end',
   'skin_temp_c', 'whoop_spo2_pct', 'whoop_resp_rate', 'sleep_consistency_pct', 'sleep_efficiency_pct',
-  'sleep_source'
+  'sleep_source',
+  ...HEALTH_EXTRA_FIELDS
 ] as const
 
 export type HealthMetricField = (typeof HEALTH_METRIC_FIELDS)[number]
@@ -304,7 +335,9 @@ export function parseWorkoutRow(row: Record<string, unknown>) {
     distance_mi: (row.distance_mi as number | null) ?? null,
     // Migration 0016: Whoop's per-session strain and zone minutes; null from Apple and before it.
     strain: (row.strain as number | null | undefined) ?? null,
-    hr_zones: parseHrZones(row.hr_zones)
+    hr_zones: parseHrZones(row.hr_zones),
+    // Migration 0027: feet climbed, from either source; null before it and for a flat session.
+    elevation_gain_ft: (row.elevation_gain_ft as number | null | undefined) ?? null
   }
 }
 
@@ -384,6 +417,8 @@ export interface WorkoutUpsert {
   /** Whoop only (migration 0016); Apple's rows carry neither. */
   strain?: number | null
   hr_zones?: number[] | null
+  /** Feet climbed (migration 0027); either source may carry it. */
+  elevation_gain_ft?: number | null
 }
 
 const hrZonesJson = (w: WorkoutUpsert) => (w.hr_zones ? JSON.stringify(w.hr_zones) : null)
@@ -403,8 +438,8 @@ export function workoutStatement(db: D1Database, w: WorkoutUpsert): D1PreparedSt
   // Sports" both land as "Disc Golf", so the read-time merge can't flip the label between syncs.
   const workoutType = normalizeWorkoutType(w.workout_type)
   return db.prepare(`
-    INSERT INTO workouts (external_id, date, workout_type, start_time, duration_min, calories, avg_hr, max_hr, distance_mi, strain, hr_zones)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+    INSERT INTO workouts (external_id, date, workout_type, start_time, duration_min, calories, avg_hr, max_hr, distance_mi, strain, hr_zones, elevation_gain_ft)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
     ON CONFLICT(external_id) DO UPDATE SET
       date = excluded.date,
       workout_type = excluded.workout_type,
@@ -415,8 +450,9 @@ export function workoutStatement(db: D1Database, w: WorkoutUpsert): D1PreparedSt
       max_hr = excluded.max_hr,
       distance_mi = excluded.distance_mi,
       strain = excluded.strain,
-      hr_zones = excluded.hr_zones
-  `).bind(w.external_id, w.date, workoutType, w.start_time, w.duration_min, w.calories, w.avg_hr, w.max_hr, w.distance_mi, w.strain ?? null, hrZonesJson(w))
+      hr_zones = excluded.hr_zones,
+      elevation_gain_ft = excluded.elevation_gain_ft
+  `).bind(w.external_id, w.date, workoutType, w.start_time, w.duration_min, w.calories, w.avg_hr, w.max_hr, w.distance_mi, w.strain ?? null, hrZonesJson(w), w.elevation_gain_ft ?? null)
 }
 
 /**
@@ -449,15 +485,15 @@ export async function upsertWorkout(db: D1Database, w: WorkoutUpsert): Promise<v
 
     if (existing) {
       await db.prepare(`
-        UPDATE workouts SET duration_min = ?2, calories = ?3, avg_hr = ?4, max_hr = ?5, distance_mi = ?6
+        UPDATE workouts SET duration_min = ?2, calories = ?3, avg_hr = ?4, max_hr = ?5, distance_mi = ?6, elevation_gain_ft = ?7
         WHERE id = ?1
-      `).bind(existing.id, w.duration_min, w.calories, w.avg_hr, w.max_hr, w.distance_mi).run()
+      `).bind(existing.id, w.duration_min, w.calories, w.avg_hr, w.max_hr, w.distance_mi, w.elevation_gain_ft ?? null).run()
     }
     else {
       await db.prepare(`
-        INSERT INTO workouts (date, workout_type, start_time, duration_min, calories, avg_hr, max_hr, distance_mi, strain, hr_zones)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-      `).bind(w.date, workoutType, w.start_time, w.duration_min, w.calories, w.avg_hr, w.max_hr, w.distance_mi, w.strain ?? null, hrZonesJson(w)).run()
+        INSERT INTO workouts (date, workout_type, start_time, duration_min, calories, avg_hr, max_hr, distance_mi, strain, hr_zones, elevation_gain_ft)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+      `).bind(w.date, workoutType, w.start_time, w.duration_min, w.calories, w.avg_hr, w.max_hr, w.distance_mi, w.strain ?? null, hrZonesJson(w), w.elevation_gain_ft ?? null).run()
     }
   }
 }

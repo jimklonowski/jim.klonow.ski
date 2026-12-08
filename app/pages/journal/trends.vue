@@ -403,7 +403,7 @@ import { dayNutrition, fmtKcal, hasFullFigures, isDayDone, isWholeDay, nutrition
 import { RECOVERY_GREEN_MIN } from '#shared/utils/recovery'
 import { SPLIT_MIN_DAYS, trainingSplit } from '#shared/utils/trainingSplit'
 import { fmtRate, weightTrend } from '#shared/utils/weightTrend'
-import { HEALTH_METRICS_META, formatDuration } from '~/data/health-metrics'
+import { HEALTH_METRICS_META, HEALTH_METRIC_GROUPS, formatDuration } from '~/data/health-metrics'
 import { ANNOTATION_STYLE, CHART_ACCENT, CHART_CYAN, CHART_DANGER, CHART_EMBER, CHART_INDIGO, CHART_WARN } from '~/utils/chartTheme'
 
 useSeoMeta({ title: 'Journal · Trends' })
@@ -967,9 +967,12 @@ const DEFAULT_HEALTH_KEYS = [
 
 const selectedHealthKeys = useState<string[]>('journal-health-metrics', () => [...DEFAULT_HEALTH_KEYS])
 
-const metricMenuItems = computed(() => [
-  Object.entries(HEALTH_METRICS_META).map(([key, meta]) => ({
-    label: meta.label,
+// One group per kind of reading, each under its own label: forty-odd metrics in one flat list
+// were not something to scan.
+const metricMenuItems = computed(() => HEALTH_METRIC_GROUPS.map(group => [
+  { label: group.label, type: 'label' as const },
+  ...group.keys.map(key => ({
+    label: HEALTH_METRICS_META[key]!.label,
     type: 'checkbox' as const,
     checked: selectedHealthKeys.value.includes(key),
     onUpdateChecked: (checked: boolean) => {
@@ -979,7 +982,7 @@ const metricMenuItems = computed(() => [
     },
     onSelect: (e: Event) => e.preventDefault()
   }))
-])
+]))
 
 const healthKeys = computed(() =>
   Object.keys(HEALTH_METRICS_META).filter(k => selectedHealthKeys.value.includes(k))
@@ -1000,16 +1003,17 @@ const healthTiles = computed(() =>
   healthKeys.value.map((key) => {
     const meta = HEALTH_METRICS_META[key]!
     const v = latest(healthRows.value, key)
+    // Every reading kept in minutes prints as a duration ("7h 12m"), tile and expanded view alike.
+    const duration = meta.unit === 'min'
     return {
       key,
       label: meta.label,
-      unit: key === 'sleep_total_min' ? '' : meta.unit,
-      value: v == null ? '—' : key === 'sleep_total_min' ? formatDuration(v) : fmt(v, Number.isInteger(v) ? 0 : 1),
+      unit: duration ? '' : meta.unit,
+      value: v == null ? '—' : duration ? formatDuration(v) : fmt(v, Number.isInteger(v) ? 0 : 1),
       // Recovery is the one metric the mock tints when it's in a good place.
       accent: key === 'recovery_score' && v != null && v >= RECOVERY_GREEN_MIN,
       series: [{ key, name: meta.label, color: HEALTH_COLORS[key] ?? CHART_ACCENT }],
-      // Sleep prints as a duration in the expanded view's stats; the rest take the default.
-      format: key === 'sleep_total_min' ? formatDuration : undefined
+      format: duration ? formatDuration : undefined
     }
   })
 )

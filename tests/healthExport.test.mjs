@@ -49,6 +49,48 @@ test('counts and energies sum over an hourly export; readings keep the day\'s la
   assert.deepEqual(healthByDate['2026-10-22'], { steps: 300 })
 })
 
+test('the sampled readings are the day\'s mean, daylight its sum, each converted (migration 0027)', () => {
+  const { healthByDate } = parseHealthExport([
+    metric('time_in_daylight', 'min', on('2026-12-07', 22), on('2026-12-07', 31.26)),
+    metric('breathing_disturbances', 'count', on('2026-12-07', 3.42)),
+    metric('walking_heart_rate_average', 'count/min', on('2026-12-07', 97.6)),
+    metric('cardio_recovery', 'count/min', on('2026-12-07', 28), on('2026-12-07', 33)),
+    metric('walking_speed', 'km/hr', on('2026-12-07', 4.8), on('2026-12-07', 5.2)), // 5.0 km/h
+    metric('walking_step_length', 'cm', on('2026-12-07', 71.12)), // 28.0 in
+    metric('walking_asymmetry_percentage', '%', on('2026-12-07', 0), on('2026-12-07', 0.8)),
+    metric('walking_double_support_percentage', '%', on('2026-12-07', 27.5), on('2026-12-07', 28.5)),
+    metric('walking_speed', 'mi/hr', on('2026-12-08', 3.1))
+  ])
+  assert.deepEqual(healthByDate['2026-12-07'], {
+    daylight_min: 53.3,
+    breathing_disturbances: 3.4,
+    walking_hr_avg: 98,
+    cardio_recovery_bpm: 31,
+    walking_speed_mph: 3.11,
+    walking_step_length_in: 28,
+    walking_asymmetry_pct: 0.4,
+    walking_double_support_pct: 28
+  })
+  assert.deepEqual(healthByDate['2026-12-08'], { walking_speed_mph: 3.1 })
+})
+
+test('walking asymmetry takes the form the delivery\'s other percentages are in', () => {
+  // Fractions throughout: a double-support share of 0.28 can only be 28 %, so 0.012 is 1.2 %.
+  const asFractions = parseHealthExport([
+    metric('walking_double_support_percentage', '%', on('2026-12-07', 0.28)),
+    metric('walking_asymmetry_percentage', '%', on('2026-12-07', 0.012))
+  ]).healthByDate['2026-12-07']
+  assert.deepEqual(asFractions, { walking_double_support_pct: 28, walking_asymmetry_pct: 1.2 })
+  // Percent throughout: a blood oxygen of 97 says so, and 0.6 stays 0.6 %.
+  const asPercent = parseHealthExport([
+    metric('blood_oxygen_saturation', '%', on('2026-12-07', 97)),
+    metric('walking_asymmetry_percentage', '%', on('2026-12-07', 0.6))
+  ]).healthByDate['2026-12-07']
+  assert.equal(asPercent.walking_asymmetry_pct, 0.6)
+  // Alone in the delivery there is nothing to tell by: read as percent.
+  assert.equal(parseHealthExport([metric('walking_asymmetry_percentage', '%', on('2026-12-07', 0.6))]).healthByDate['2026-12-07'].walking_asymmetry_pct, 0.6)
+})
+
 // 2026-11-07: Apple Watch on the charger, Whoop on. Whoop writes the night to HealthKit as one
 // unstaged "asleep" sample, and its nap as a second one; the stages read 0 beside both, and the
 // last point of the day (the nap) used to win — the home card read 0h00m with the nap's hours.

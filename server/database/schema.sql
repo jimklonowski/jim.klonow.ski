@@ -123,7 +123,34 @@ CREATE TABLE IF NOT EXISTS health_metrics (
   sleep_efficiency_pct REAL,
   -- Migration 0019: which device the night came from, 'health' (Apple Health) or 'whoop'; the
   -- upsert ranks them (server/utils/db.ts healthMetricsStatement). NULL = Apple Health, pre-0019.
-  sleep_source TEXT
+  sleep_source TEXT,
+  -- Migration 0027: readings both feeds already carried. Apple Health's, through the webhook.
+  breathing_disturbances REAL,
+  walking_hr_avg REAL,
+  cardio_recovery_bpm REAL,
+  daylight_min REAL,
+  walking_speed_mph REAL,
+  walking_step_length_in REAL,
+  walking_asymmetry_pct REAL,
+  walking_double_support_pct REAL,
+  -- Whoop's own resting heart rate and HRV (RMSSD — Apple's HRV is SDNN, so never one column).
+  whoop_rhr REAL,
+  whoop_hrv_ms REAL,
+  -- Whoop's sleep record: the night's need (total, baseline, debt, strain), time in bed,
+  -- disturbances, sleep cycles, and the day's nap.
+  sleep_need_min INTEGER,
+  sleep_need_baseline_min INTEGER,
+  sleep_debt_min INTEGER,
+  sleep_need_strain_min INTEGER,
+  sleep_in_bed_min INTEGER,
+  sleep_disturbances INTEGER,
+  sleep_cycles INTEGER,
+  nap_min INTEGER,
+  -- Whoop's cycle record, filed on the day the cycle started (like strain).
+  whoop_steps INTEGER,
+  whoop_kcal REAL,
+  day_avg_hr INTEGER,
+  day_max_hr INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS workouts (
@@ -139,7 +166,9 @@ CREATE TABLE IF NOT EXISTS workouts (
   distance_mi REAL,
   -- Migration 0016: Whoop's per-session strain and heart-rate zone minutes (JSON array, zones 0–5).
   strain REAL,
-  hr_zones TEXT
+  hr_zones TEXT,
+  -- Migration 0027: the session's climb in feet, from either source.
+  elevation_gain_ft REAL
 );
 CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date);
 

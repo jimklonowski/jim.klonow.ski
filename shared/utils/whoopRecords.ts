@@ -47,6 +47,12 @@ export async function withTokenRetry(
   return send(fresh.access_token)
 }
 
+/**
+ * The longest window one backfill of the sync may read (POST /api/whoop/sync?from=…): every date
+ * in it is a D1 statement and so is every workout, and an invocation has a budget of them.
+ */
+export const WHOOP_BACKFILL_MAX_DAYS = 120
+
 export interface WhoopWorkoutRecord {
   id?: string
   start?: string
@@ -59,6 +65,7 @@ export interface WhoopWorkoutRecord {
     max_heart_rate?: number
     kilojoule?: number
     distance_meter?: number
+    altitude_gain_meter?: number
     /** Milliseconds in each heart-rate zone, zone 0 (below 50 % of max) through zone 5. */
     zone_durations?: {
       zone_zero_milli?: number
@@ -78,6 +85,9 @@ export interface WhoopRecoveryRecord {
   score_state?: string
   score?: {
     recovery_score?: number
+    /** Whoop's own overnight resting heart rate (bpm) and HRV (RMSSD, ms). */
+    resting_heart_rate?: number
+    hrv_rmssd_milli?: number
     spo2_percentage?: number
     skin_temp_celsius?: number
   }
@@ -96,6 +106,13 @@ export interface WhoopSleepRecord {
     sleep_consistency_percentage?: number
     sleep_efficiency_percentage?: number
     respiratory_rate?: number
+    /** What the night needed, in milliseconds per part; the nap part is a credit (zero or negative). */
+    sleep_needed?: {
+      baseline_milli?: number
+      need_from_sleep_debt_milli?: number
+      need_from_recent_strain_milli?: number
+      need_from_recent_nap_milli?: number
+    }
     /** The night itself, in milliseconds per stage (developer.whoop.com, Sleep data model). */
     stage_summary?: {
       total_in_bed_time_milli?: number
@@ -115,7 +132,21 @@ export interface WhoopCycleRecord {
   /** Absent while the cycle is still running. */
   end?: string | null
   score_state?: string
-  score?: { strain?: number }
+  score?: {
+    strain?: number
+    kilojoule?: number
+    average_heart_rate?: number
+    max_heart_rate?: number
+  }
+  /** Steps over the cycle (in the API since 2026-09-23); null when the strap has none for it. */
+  step_count?: number | null
+}
+
+/** GET /v2/user/measurement/body (scope read:body_measurement). */
+export interface WhoopBodyMeasurement {
+  height_meter?: number
+  weight_kilogram?: number
+  max_heart_rate?: number
 }
 
 /**
@@ -128,6 +159,11 @@ export type WhoopMetricField
     | 'skin_temp_c' | 'whoop_spo2_pct' | 'whoop_resp_rate' | 'sleep_consistency_pct' | 'sleep_efficiency_pct'
     | 'sleep_total_min' | 'sleep_rem_min' | 'sleep_deep_min' | 'sleep_core_min' | 'sleep_awake_min'
     | 'sleep_start' | 'sleep_end' | 'sleep_source'
+    // Migration 0027.
+    | 'whoop_rhr' | 'whoop_hrv_ms'
+    | 'sleep_need_min' | 'sleep_need_baseline_min' | 'sleep_debt_min' | 'sleep_need_strain_min'
+    | 'sleep_in_bed_min' | 'sleep_disturbances' | 'sleep_cycles' | 'nap_min'
+    | 'whoop_steps' | 'whoop_kcal' | 'day_avg_hr' | 'day_max_hr'
 
 export interface WhoopMetric {
   date: string
@@ -151,6 +187,8 @@ export interface WhoopWorkoutRow {
   strain: number | null
   /** Minutes in zones 0–5, once scored and when Whoop reports them. */
   hr_zones: number[] | null
+  /** Feet climbed, once scored and when Whoop measured an altitude gain. */
+  elevation_gain_ft: number | null
 }
 
 // Only SCORED records carry real measurements; PENDING_SCORE and UNSCORABLE come back with an
@@ -172,6 +210,7 @@ export function whoopLocalDate(ts?: string | null): string | null {
 
 const KJ_PER_KCAL = 4.184
 const METERS_PER_MILE = 1609.34
+const FEET_PER_METER = 3.28084
 
 export function whoopWorkoutRow(w: WhoopWorkoutRecord): WhoopWorkoutRow | null {
   const date = whoopLocalDate(w.start)
@@ -197,7 +236,9 @@ export function whoopWorkoutRow(w: WhoopWorkoutRecord): WhoopWorkoutRow | null {
     max_hr: s?.max_heart_rate ?? null,
     distance_mi: s?.distance_meter != null ? Math.round(s.distance_meter / METERS_PER_MILE * 100) / 100 : null,
     strain: typeof s?.strain === 'number' ? Math.round(s.strain * 10) / 10 : null,
-    hr_zones: zoneMinutes(s?.zone_durations)
+    hr_zones: zoneMinutes(s?.zone_durations),
+    // A session with no climb reads 0 from Whoop; only a real gain is worth a figure.
+    elevation_gain_ft: typeof s?.altitude_gain_meter === 'number' && s.altitude_gain_meter > 0 ? Math.round(s.altitude_gain_meter * FEET_PER_METER) : null
   }
 }
 
@@ -226,13 +267,16 @@ function scoreMetrics(date: string | null, pairs: Array<[WhoopMetricField, unkno
 
 // Recovery records have no start/end of their own (tied to a sleep/cycle id) - created_at is
 // the closest approximation to "the day this recovery is for". The score, plus the SpO2 and skin
-// temperature Whoop measures overnight (audit #43 item 57).
+// temperature Whoop measures overnight (audit #43 item 57), and the resting heart rate and HRV
+// the score is built on (migration 0027).
 export function recoveryMetrics(r: WhoopRecoveryRecord): WhoopMetric[] {
   if (r.score_state !== SCORED) return []
   return scoreMetrics(whoopLocalDate(r.created_at), [
     ['recovery_score', r.score?.recovery_score],
     ['whoop_spo2_pct', r.score?.spo2_percentage, 1],
-    ['skin_temp_c', r.score?.skin_temp_celsius, 2]
+    ['skin_temp_c', r.score?.skin_temp_celsius, 2],
+    ['whoop_rhr', r.score?.resting_heart_rate, 0],
+    ['whoop_hrv_ms', r.score?.hrv_rmssd_milli, 1]
   ])
 }
 
@@ -241,23 +285,55 @@ export function recoveryMetric(r: WhoopRecoveryRecord): WhoopMetric | null {
   return recoveryMetrics(r).find(m => m.field === 'recovery_score') ?? null
 }
 
-// The night's performance, plus its consistency, efficiency and respiratory rate (item 57), and
-// the night itself (migration 0019).
+// The night's performance, plus its consistency, efficiency and respiratory rate (item 57), the
+// night itself (migration 0019), and what it needed and how it went (migration 0027).
 export function sleepMetrics(s: WhoopSleepRecord): WhoopMetric[] {
-  // A nap is a second sleep record for the same day, scored against a nap's own (much
-  // shorter) need — letting one land would overwrite the night's performance with ~10%.
-  if (s.nap || s.score_state !== SCORED) return []
+  if (s.score_state !== SCORED) return []
   const date = whoopLocalDate(s.end)
+  // A nap is a second sleep record for the same day, scored against a nap's own (much
+  // shorter) need — letting one land would overwrite the night's performance with ~10%. It
+  // writes its minutes asleep to a column of its own and nothing else.
+  if (s.nap) return scoreMetrics(date, [['nap_min', asleepMinutes(s) || null]])
+  const st = s.score?.stage_summary
   const scores = scoreMetrics(date, [
     ['sleep_performance_pct', s.score?.sleep_performance_percentage],
     ['sleep_consistency_pct', s.score?.sleep_consistency_percentage],
     ['sleep_efficiency_pct', s.score?.sleep_efficiency_percentage, 1],
-    ['whoop_resp_rate', s.score?.respiratory_rate, 1]
+    ['whoop_resp_rate', s.score?.respiratory_rate, 1],
+    ...sleepNeed(s),
+    ['sleep_in_bed_min', minutes(st?.total_in_bed_time_milli)],
+    ['sleep_disturbances', st?.disturbance_count, 0],
+    ['sleep_cycles', st?.sleep_cycle_count, 0]
   ])
   return date ? [...scores, ...whoopNight(date, s)] : scores
 }
 
 const minutes = (milli: unknown) => (typeof milli === 'number' && Number.isFinite(milli) ? Math.round(milli / 60000) : null)
+
+/** Minutes asleep in a sleep record: its light, slow-wave and REM time. */
+function asleepMinutes(s: WhoopSleepRecord): number {
+  const st = s.score?.stage_summary
+  return (minutes(st?.total_light_sleep_time_milli) ?? 0) + (minutes(st?.total_slow_wave_sleep_time_milli) ?? 0) + (minutes(st?.total_rem_sleep_time_milli) ?? 0)
+}
+
+/**
+ * What Whoop says the night needed: the total, and the parts worth watching on their own — the
+ * baseline, the debt carried in from short nights, and the extra the day's strain asked for. The
+ * total also takes off the credit for a nap. Nothing is written without a baseline.
+ */
+function sleepNeed(s: WhoopSleepRecord): Array<[WhoopMetricField, unknown]> {
+  const n = s.score?.sleep_needed
+  const baseline = n?.baseline_milli
+  if (typeof baseline !== 'number' || !Number.isFinite(baseline)) return []
+  const part = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  const total = baseline + part(n?.need_from_sleep_debt_milli) + part(n?.need_from_recent_strain_milli) + part(n?.need_from_recent_nap_milli)
+  return [
+    ['sleep_need_min', minutes(total)],
+    ['sleep_need_baseline_min', minutes(baseline)],
+    ['sleep_debt_min', minutes(n?.need_from_sleep_debt_milli)],
+    ['sleep_need_strain_min', minutes(n?.need_from_recent_strain_milli)]
+  ]
+}
 
 /**
  * The night as Whoop measured it, on the columns Apple Health's night goes to: light sleep is
@@ -292,15 +368,29 @@ export function sleepMetric(s: WhoopSleepRecord): WhoopMetric | null {
   return sleepMetrics(s).find(m => m.field === 'sleep_performance_pct') ?? null
 }
 
-export function cycleMetric(c: WhoopCycleRecord): WhoopMetric | null {
+/**
+ * The cycle's strain, and beside it (migration 0027) the day's energy, its average and maximum
+ * heart rate, and its steps. An open cycle reads SCORED with running totals, so these move through
+ * the day with the strain and settle when the cycle closes.
+ */
+export function cycleMetrics(c: WhoopCycleRecord): WhoopMetric[] {
   // Bucket strain on the day the cycle STARTED. Whoop cycles run wake-to-wake, so a cycle
   // beginning Monday morning ends Tuesday morning — keying off `end` filed Monday's strain
   // under Tuesday, one day later than the sleep and recovery beside it, and every digest
   // then narrated the previous day's number as today's.
-  if (c.score_state !== SCORED) return null
-  const date = whoopLocalDate(c.start)
-  const value = c.score?.strain
-  return date && typeof value === 'number' ? { date, field: 'strain', value } : null
+  if (c.score_state !== SCORED) return []
+  return scoreMetrics(whoopLocalDate(c.start), [
+    ['strain', c.score?.strain],
+    ['whoop_kcal', typeof c.score?.kilojoule === 'number' ? c.score.kilojoule / KJ_PER_KCAL : null, 0],
+    ['day_avg_hr', c.score?.average_heart_rate, 0],
+    ['day_max_hr', c.score?.max_heart_rate, 0],
+    ['whoop_steps', c.step_count, 0]
+  ])
+}
+
+/** The strain alone — the shape the older callers and tests read. */
+export function cycleMetric(c: WhoopCycleRecord): WhoopMetric | null {
+  return cycleMetrics(c).find(m => m.field === 'strain') ?? null
 }
 
 /**

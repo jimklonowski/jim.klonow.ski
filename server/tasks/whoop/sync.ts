@@ -1,5 +1,5 @@
 /// <reference path="../../../worker-configuration.d.ts" />
-import { cycleMetric, metricsByDate, recoveryMetrics, sleepMetrics, whoopWorkoutRow } from '#shared/utils/whoopRecords'
+import { cycleMetrics, metricsByDate, recoveryMetrics, sleepMetrics, whoopWorkoutRow } from '#shared/utils/whoopRecords'
 import type { WhoopCycleRecord, WhoopRecoveryRecord, WhoopSleepRecord, WhoopWorkoutRecord } from '#shared/utils/whoopRecords'
 
 // The nightly reconciliation. Since 2026-09-28 Whoop also pushes each scored sleep, recovery and
@@ -33,22 +33,42 @@ export default defineTask({
   // Logged to task_runs. A disconnected account or any collection that failed is a failed run:
   // there is no retry until tomorrow's cron, so it has to show up somewhere other than a
   // console.error nobody reads.
-  run: event => runLoggedTask(event, 'whoop:sync', env => syncWhoop(env.DB))
+  // A payload with a window (POST /api/whoop/sync?from=…) is a backfill: the same read over the
+  // dates asked for. It is logged under its own name, so an old window re-read never counts as
+  // the night's sync for /api/health.
+  run: (event) => {
+    const window = backfillWindow(event.payload)
+    return runLoggedTask(event, window ? 'whoop:backfill' : 'whoop:sync', env => syncWhoop(env.DB, window))
+  }
 })
 
-async function syncWhoop(db: D1Database) {
+interface Window { start: string, end: string }
+
+/** `{ from, to }` (YYYY-MM-DD, the route has validated them) as whole UTC days, or null. */
+function backfillWindow(payload: unknown): Window | null {
+  const { from, to } = (payload ?? {}) as { from?: unknown, to?: unknown }
+  if (typeof from !== 'string' || typeof to !== 'string') return null
+  const start = Date.parse(`${from}T00:00:00Z`)
+  // A day past `to`, so the night that ended on it and the cycle that started on it are inside.
+  const end = Date.parse(`${to}T00:00:00Z`) + 2 * DAY_MS
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return null
+  return { start: new Date(start).toISOString(), end: new Date(end).toISOString() }
+}
+
+async function syncWhoop(db: D1Database, backfill: Window | null = null) {
   const status = await getWhoopStatus(db)
   if (!status.connected) {
     throw new TaskFailure(status.lastError ?? 'Whoop is not connected')
   }
-  const start = syncStart(status.lastSyncedAt)
+  const start = backfill?.start ?? syncStart(status.lastSyncedAt)
+  const end = backfill?.end
 
   // Each collection is fetched independently: a Whoop 5xx on one endpoint shouldn't cost the
   // day's data from the others (there's no retry until tomorrow's cron).
   const [recoveryRes, sleepRes, cyclesRes] = await Promise.allSettled([
-    whoopFetchAll<WhoopRecoveryRecord>(db, '/v2/recovery', { start }),
-    whoopFetchAll<WhoopSleepRecord>(db, '/v2/activity/sleep', { start }),
-    whoopFetchAll<WhoopCycleRecord>(db, '/v2/cycle', { start })
+    whoopFetchAll<WhoopRecoveryRecord>(db, '/v2/recovery', { start, end }),
+    whoopFetchAll<WhoopSleepRecord>(db, '/v2/activity/sleep', { start, end }),
+    whoopFetchAll<WhoopCycleRecord>(db, '/v2/cycle', { start, end })
   ])
 
   const errors: string[] = []
@@ -65,10 +85,11 @@ async function syncWhoop(db: D1Database) {
   const cycles = settled(cyclesRes, 'cycle')
 
   // Scores plus the extras each record carries — SpO2, skin temp, consistency, efficiency,
-  // respiratory rate (audit #43 item 57).
+  // respiratory rate (audit #43 item 57); resting heart rate, HRV, the night's need, naps, and
+  // the cycle's steps, energy and heart rate (migration 0027).
   const byDate = metricsByDate(recovery, r => r.created_at, recoveryMetrics)
   metricsByDate(sleep, s => s.end, sleepMetrics, byDate)
-  metricsByDate(cycles, c => c.start, cycleMetric, byDate)
+  metricsByDate(cycles, c => c.start, cycleMetrics, byDate)
 
   // One upsert per date, batched (server/utils/db.ts runBatched) — not a round trip per day.
   const metricStatements = Object.entries(byDate)
@@ -81,7 +102,7 @@ async function syncWhoop(db: D1Database) {
   // connection keeps working; workouts start flowing once the user reconnects to grant the scope.
   let workouts = 0
   try {
-    const rows = (await whoopFetchAll<WhoopWorkoutRecord>(db, '/v2/activity/workout', { start }))
+    const rows = (await whoopFetchAll<WhoopWorkoutRecord>(db, '/v2/activity/workout', { start, end }))
       .map(whoopWorkoutRow)
       .filter((row): row is NonNullable<typeof row> => row != null)
     workouts = await upsertWorkouts(db, rows)
@@ -92,13 +113,28 @@ async function syncWhoop(db: D1Database) {
     logError('whoop:sync', 'workout sync skipped', message)
   }
 
+  // Whoop's maximum heart rate, the basis of its zones. Last and on its own: the scope was added
+  // on 2026-12-08, so a connection from before it is refused here until it is reconnected — that
+  // is "not yet", never a failed sync, and it must not cost the run its clean mark.
+  let maxHr: number | null = null
+  if (!backfill) {
+    try {
+      maxHr = await refreshWhoopMaxHr(db)
+    }
+    catch (err) {
+      logInfo('whoop:sync', `max heart rate not read: ${errorMessage(err)}`)
+    }
+  }
+
   // Only a clean run advances the watermark — a partial failure has to be re-fetched tomorrow,
   // and the recorded error is what the journal header shows instead of a bare green check.
-  const result = { touched, workouts, dates: Object.keys(byDate).sort() }
+  const result = { touched, workouts, maxHr, dates: Object.keys(byDate).sort() }
+  // A backfill read an old window: it says nothing about how current the connection is, so it
+  // neither clears the menu's warning nor raises one.
   if (errors.length) {
-    await markWhoopError(db, errors.join(' · '))
+    if (!backfill) await markWhoopError(db, errors.join(' · '))
     throw new TaskFailure(errors.join(' · '), result)
   }
-  await markWhoopSynced(db)
+  if (!backfill) await markWhoopSynced(db)
   return result
 }

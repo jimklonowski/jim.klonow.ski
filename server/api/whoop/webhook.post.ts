@@ -1,5 +1,5 @@
 import { zWhoopWebhook } from '#shared/utils/schemas'
-import { WHOOP_WEBHOOK_TYPES, cycleMetric, metricsByDate, recoveryMetrics, sleepMetrics, verifyWhoopSignature, whoopWorkoutKey, whoopWorkoutRow } from '#shared/utils/whoopRecords'
+import { WHOOP_WEBHOOK_TYPES, cycleMetrics, metricsByDate, recoveryMetrics, sleepMetrics, verifyWhoopSignature, whoopWorkoutKey, whoopWorkoutRow } from '#shared/utils/whoopRecords'
 import type { WhoopCycleRecord, WhoopRecoveryRecord, WhoopSleepRecord, WhoopWebhookType, WhoopWorkoutRecord } from '#shared/utils/whoopRecords'
 
 // Whoop's push channel (developer.whoop.com/docs/developing/webhooks, v2 model). Whoop POSTs
@@ -35,10 +35,11 @@ async function handle(db: D1Database, hook: Hook) {
     case 'sleep.updated': {
       const sleep = await whoopFetchOne<WhoopSleepRecord>(db, `/v2/activity/sleep/${hook.id}`)
       if (!sleep) return { skipped: 'sleep no longer exists' }
-      // The performance score plus consistency, efficiency and respiratory rate (item 57).
+      // The performance score plus consistency, efficiency and respiratory rate (item 57), the
+      // night's need and how it went; a nap writes its minutes asleep and nothing else (0027).
       const byDate = metricsByDate([sleep], s => s.end, sleepMetrics)
       const dates = Object.keys(byDate)
-      if (!dates.length) return { skipped: sleep.nap ? 'nap' : 'not scored yet' }
+      if (!dates.length) return { skipped: 'not scored yet' }
       for (const [date, fields] of Object.entries(byDate)) await upsertHealthMetrics(db, date, fields)
       return { dates, fields: [...new Set(Object.values(byDate).flatMap(f => Object.keys(f)))].sort() }
     }
@@ -55,7 +56,7 @@ async function handle(db: D1Database, hook: Hook) {
       ])
       const byDate = metricsByDate(recovery ? [recovery] : [], r => r.created_at, recoveryMetrics)
       metricsByDate([sleep], s => s.end, sleepMetrics, byDate)
-      metricsByDate(cycles, c => c.start, cycleMetric, byDate)
+      metricsByDate(cycles, c => c.start, cycleMetrics, byDate)
       await runBatched(db, Object.entries(byDate)
         .map(([date, fields]) => healthMetricsStatement(db, date, fields))
         .filter((s): s is D1PreparedStatement => s != null))

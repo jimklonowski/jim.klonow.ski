@@ -45,7 +45,7 @@ function waterText(entries: JournalRow[]): string | null {
 }
 
 async function journalRows(db: D1Database, since?: string): Promise<JournalRow[]> {
-  const sql = `SELECT date, weight_lbs, bp_systolic, bp_diastolic, rhr, hrv, peptides, reconstitutions, sodas, water, food, notes
+  const sql = `SELECT date, weight_lbs, bp_systolic, bp_diastolic, rhr, ${PREFERRED_HRV_SQL} AS hrv, peptides, reconstitutions, sodas, water, food, notes
     FROM journal_entries ${since ? 'WHERE date >= ?1' : ''} ORDER BY date ASC`
   const stmt = since ? db.prepare(sql).bind(since) : db.prepare(sql)
   const { results } = await stmt.all()

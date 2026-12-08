@@ -4,6 +4,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { protocolChangeContext } from '../server/utils/protocolChangeContext.ts'
 import { shiftDays } from '../shared/utils/dates.ts'
+import { installAutoImports } from './_fixtures/nitro.mjs'
+
+// The journal query names PREFERRED_HRV_SQL (server/utils/db.ts) the way Nitro hands it over.
+await installAutoImports()
 
 const rule = (compound, from, to, doseLabel, weekdays = [1, 4]) => ({ compound, doseLabel, weekdays, from, to })
 const rules = [

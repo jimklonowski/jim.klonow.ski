@@ -51,7 +51,7 @@ type HealthRow = Pick<HealthMetricsEntry,
   | 'sleep_deep_min' | 'sleep_rem_min' | 'body_fat_pct' | 'lean_body_mass_lbs'>
 type WorkoutRow = Pick<WorkoutEntry, 'date' | 'workout_type' | 'duration_min' | 'calories' | 'avg_hr'> & { strain?: number | null }
 
-const JOURNAL_COLS = 'date, weight_lbs, bp_systolic, bp_diastolic, rhr, hrv, peptides, sodas, water, food, notes'
+const JOURNAL_COLS = `date, weight_lbs, bp_systolic, bp_diastolic, rhr, ${PREFERRED_HRV_SQL} AS hrv, peptides, sodas, water, food, notes`
 
 // Rows are parsed by server/utils/db.ts parseJournalRow — the one copy. This file carried its own
 // (notes null instead of '', no reconstitutions) until audit #42 item 40.
