@@ -167,6 +167,15 @@ test('the ladder has a course tier dated by the data and a typical tier pinned t
   assert.equal(by.baseline.state, 'done')
   assert.equal(by.baseline.date, '2026-10-17')
   assert.equal(by.start.state, 'done')
+  assert.equal(by.start.detail, '40 mg a day')
+  // Capsule one keeps the dose the course started on: a step to 80 a month in does not rewrite it.
+  const stepped = courseDoses([...Array.from({ length: 30 }, (_, i) => dose(shiftDays('2026-11-07', i))), dose('2026-12-07', 80), dose('2026-12-08', 80)])
+  const afterStep = courseStats(course, stepped, 170.5, '2026-12-08', 40)
+  assert.equal(afterStep.firstMgPerDay, 40)
+  assert.equal(afterStep.currentMgPerDay, 80)
+  assert.equal(courseLadder(afterStep, '2026-12-08', '2026-10-17', null).find(r => r.key === 'start').detail, 'started at 40 mg a day')
+  // Before any dose it is the plan's.
+  assert.equal(courseLadder(courseStats(course, [], 170.5, '2026-11-01', 40), '2026-11-01', null, null).find(r => r.key === 'start').detail, '40 mg a day')
   assert.equal(by.recheck.state, 'here', 'the first undone course rung is "here"')
   assert.equal(by.recheck.date, '2026-12-15')
   assert.equal(by.lower.state, 'upcoming')

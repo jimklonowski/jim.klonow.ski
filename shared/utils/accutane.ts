@@ -114,6 +114,8 @@ export interface CourseStats {
   cumulativeMg: number
   /** The latest logged day's milligrams — the dose as it stands, titration included. */
   currentMgPerDay: number | null
+  /** The first logged day's milligrams — the dose the course started on. */
+  firstMgPerDay: number | null
   /** The last logged dose's day. */
   lastDoseDate: string | null
   kg: number | null
@@ -181,6 +183,7 @@ export function courseStats(cycle: Cycle, doses: readonly CourseDose[], weightLb
     dosedDays: onCourse.length,
     cumulativeMg,
     currentMgPerDay: onCourse.at(-1)?.mg ?? null,
+    firstMgPerDay: onCourse[0]?.mg ?? null,
     lastDoseDate: onCourse.at(-1)?.date ?? null,
     kg,
     mgPerKg: kg != null ? roundTo(cumulativeMg / kg, 1) : null,
@@ -471,6 +474,12 @@ export function courseLadder(stats: CourseStats, today: string, baselineDrawDate
       : [])
   ].sort((a, b) => a.date.localeCompare(b.date))
   const clean = cleanReadFrom(end)
+  // Capsule one names the dose the course STARTED on — the first logged day, or the plan before
+  // any — and says "started at" once the dose has moved since, so a later titration never
+  // rewrites the start (the step itself is its own rung once it has held).
+  const startDetail = stats.firstMgPerDay != null
+    ? stats.currentMgPerDay !== stats.firstMgPerDay ? `started at ${stats.firstMgPerDay} mg a day` : `${stats.firstMgPerDay} mg a day`
+    : stats.paceMgPerDay ? `${stats.paceMgPerDay} mg a day` : 'dose as logged'
   const course: Array<Omit<CourseRung, 'tier' | 'state'> & { done: boolean, missed?: boolean }> = [
     {
       key: 'baseline',
@@ -484,7 +493,7 @@ export function courseLadder(stats: CourseStats, today: string, baselineDrawDate
       done: baselineDrawDate != null,
       missed: baselineMissed
     },
-    { key: 'start', label: 'capsule one', detail: `${stats.paceMgPerDay ? `${stats.currentMgPerDay ?? stats.paceMgPerDay} mg a day` : 'dose as logged'}`, date: start, done: done(start) },
+    { key: 'start', label: 'capsule one', detail: startDetail, date: start, done: done(start) },
     {
       key: 'recheck',
       label: 'first recheck',
