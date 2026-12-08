@@ -1,6 +1,6 @@
 {
   "name": "jim-klonow-ski",
-  "version": "2026.12.08",
+  "version": "2026.12.08b",
   "author": "Jim Klonowski <jim@jimklonowski.com>",
   "private": true,
   "type": "module",
@@ -33,7 +33,7 @@
     "theme:css": "node scripts/theme/build-themes-css.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
+    "@anthropic-ai/sdk": "^1.18.0",
     "@tanstack/charts": "^1.5.0",
     "@unhead/vue": "^3.5.5",
     "exifr": "^7.1.3",
