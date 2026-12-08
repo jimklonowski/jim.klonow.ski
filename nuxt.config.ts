@@ -164,6 +164,19 @@ export default defineNuxtConfig({
         // One Opus call per PDF (audit #42 item 30) — the same runaway cap as the other spenders.
         rateLimiter: { tokensPerInterval: 10, interval: 300000, ipHeader: 'cf-connecting-ip' }
       }
+    },
+    // A Health Auto Export delivery is as large as the samples it covers, not one figure per
+    // day: the health-data automation's evening runs passed 2 MB and were refused here with a
+    // bare 413, while the next morning's smaller run went through (2026-12-07). The limiter only
+    // reads Content-Length, and the route reads no body until the bearer token has matched, so
+    // the raise is the owner's to use alone. The route still refuses a delivery of too many DAYS
+    // itself, in words (MAX_DELIVERY_STATEMENTS).
+    '/api/journal/health-webhook': {
+      security: {
+        requestSizeLimiter: {
+          maxRequestSizeInBytes: 10000000
+        }
+      }
     }
   },
 
@@ -354,7 +367,8 @@ export default defineNuxtConfig({
       driver: { name: 'cloudflareKVBinding', options: { binding: 'RATE_LIMIT' } }
     },
     // 2 MB standard bodies / 8 MB multipart (the module defaults, restated because `true` isn't
-    // a valid value). Raised per-route above for the raw-binary photo upload and lab-PDF upload.
+    // a valid value). Raised per-route above for the raw-binary photo upload, the lab-PDF upload
+    // and the Apple Health webhook.
     requestSizeLimiter: {
       maxRequestSizeInBytes: 2000000,
       maxUploadFileRequestInBytes: 8000000,
