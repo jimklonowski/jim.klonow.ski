@@ -6,7 +6,7 @@ import {
   APPEND_DOSE_SQL, REPEAT_GUARD_MINUTES, clockMinus, doseEntry, dueDoseFor, duePlan, dueDoseLabel, dueTapMessage, oneDoseMessage, resolveCompound,
   type DoseDay, type DueDose, type DuePlan
 } from '#shared/utils/dueDoses'
-import { ruleActiveOn } from '#shared/utils/protocolRules'
+import { ruleActiveOn, type ProtocolRule } from '#shared/utils/protocolRules'
 import { localToday } from '#shared/utils/time'
 import { recordAudit } from './audit'
 import { loadCycles } from './cycleContext'
@@ -46,17 +46,29 @@ export interface DoseTapResult {
 
 const dosesOf = (json: unknown): PeptideEntry[] => JSON.parse((json as string | null | undefined) || '[]') as PeptideEntry[]
 
-export async function logDoseTap(event: H3Event, tap: DoseTap): Promise<DoseTapResult> {
+/**
+ * What "due" is read from, as of `date`: the standing rules merged with the cycles, and the dose
+ * log's last DOSE_HISTORY_DAYS days (oldest first, `date` included). The tap and the status line
+ * (server/utils/quickStatus.ts) read the same two things, so they cannot disagree.
+ */
+export async function loadDoseContext(event: H3Event, date: string): Promise<{ rules: ProtocolRule[], entries: DoseDay[] }> {
   const db = getDb(event)
-  const { date, time } = tap
   const [protocol, cycles, history] = await Promise.all([
     protocolFor(event),
     loadCycles(db),
     db.prepare('SELECT date, peptides FROM journal_entries WHERE date >= ?1 AND date <= ?2 AND peptides != \'[]\' ORDER BY date ASC')
       .bind(shiftDays(date, -DOSE_HISTORY_DAYS), date).all<{ date: string, peptides: string }>()
   ])
-  const rules = mergeRules(protocol.rules, cycles)
-  const entries: DoseDay[] = (history.results ?? []).map(r => ({ date: r.date, peptides: dosesOf(r.peptides) }))
+  return {
+    rules: mergeRules(protocol.rules, cycles),
+    entries: (history.results ?? []).map(r => ({ date: r.date, peptides: dosesOf(r.peptides) }))
+  }
+}
+
+export async function logDoseTap(event: H3Event, tap: DoseTap): Promise<DoseTapResult> {
+  const db = getDb(event)
+  const { date, time } = tap
+  const { rules, entries } = await loadDoseContext(event, date)
   const dayWord = date === localToday() ? 'today' : `on ${date}`
 
   let plan: DuePlan | null = null

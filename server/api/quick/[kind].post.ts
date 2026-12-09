@@ -14,7 +14,8 @@ import type { SodaEntry, WaterEntry } from '#shared/types/journal'
 // Shortcut, an NFC tag, the Action Button or a Watch complication — callers with no browser and
 // no session. The credential is its own secret, `Authorization: Bearer <QUICK_TOKEN>`: never the
 // cookie key, never the webhook's token, so the phone holds a credential that can do exactly
-// four things. With the secret unset the route answers 404, like the calendar feed.
+// four things — and read the day in one line (`GET /api/quick/status`, status.get.ts). With the
+// secret unset the routes answer 404, like the calendar feed.
 //
 // It writes what the site's own quick buttons write, by the same statements (the json_insert
 // append of soda.post.ts / water.post.ts, the json_set of meal.post.ts), always to the real
@@ -60,21 +61,12 @@ async function quickBody<S extends z.ZodTypeAny>(event: H3Event, schema: S): Pro
 }
 
 export default defineEventHandler(async (event) => {
-  const token = process.env.QUICK_TOKEN
-  if (!token) throw createError({ statusCode: 404, statusMessage: 'Not Found' })
-  if (!safeEqual(getHeader(event, 'authorization'), `Bearer ${token}`)) {
-    // Only a refused request spends the per-IP allowance: a guesser is cut off, and a run of
-    // the owner's own taps is never throttled.
-    await enforceRateLimit(event, 'credentials', 'quick')
-    throw createError({ statusCode: 401, message: 'Unauthorized' })
-  }
+  // The token, and with it the owner's session: the writes go to the real database and into the
+  // audit log, as the owner's own taps on the site do (server/utils/quickAuth.ts).
+  await requireQuickToken(event)
   const kind = getRouterParam(event, 'kind')
   if (!isQuickKind(kind)) throw createError({ statusCode: 404, message: 'Quick-log takes water, soda, meal or dose' })
 
-  // The token is the owner's: the writes go to the real database and into the audit log, as
-  // the owner's own taps on the site do (getDb and recordAudit read this).
-  const now = Math.floor(Date.now() / 1000)
-  event.context.auth = { role: 'owner', inviteId: null, issuedAt: now, startedAt: now }
   const db = getDb(event)
 
   if (kind === 'dose') {

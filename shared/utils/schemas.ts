@@ -267,6 +267,13 @@ export const zDoseTap = z.object({
   compound: z.preprocess(v => (typeof v === 'string' && v.trim() === '' ? undefined : v), zText(80).optional())
 })
 
+// `GET /api/quick/status` (audit #44 item 73): the day and the time of day to read it at, both
+// optional — now, in the home timezone, when absent.
+export const zQuickStatusQuery = z.object({
+  date: zIsoDate.optional(),
+  time: zClockTime.optional()
+})
+
 export const zWaterRemove = z.object({
   date: zIsoDate,
   index: z.coerce.number().int().min(0),
