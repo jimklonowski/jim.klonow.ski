@@ -1,6 +1,6 @@
 {
   "name": "jim-klonow-ski",
-  "version": "2026.12.08b",
+  "version": "2026.12.09",
   "author": "Jim Klonowski <jim@jimklonowski.com>",
   "private": true,
   "type": "module",
@@ -64,7 +64,7 @@
     "typescript": "^6.0.3",
     "vue": "catalog:",
     "vue-tsc": "^3.4.1",
-    "wrangler": "^4.171.1"
+    "wrangler": "^4.172.0"
   },
   "packageManager": "pnpm@11.7.0"
 }
