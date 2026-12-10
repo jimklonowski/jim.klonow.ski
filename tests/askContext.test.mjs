@@ -125,6 +125,24 @@ test('old days leave the day-by-day and then the weekly window, but never the al
   assert.ok(section(sheet, 'Reconstitutions').includes(`${lastYear}: Retatrutide — 10mg vial, 2 mL BAC water, 5mg/mL`))
 })
 
+// The prompt audit, PA9: asked mid-morning, the chat ranked the day's water so far against
+// finished days. The sheet says which figures are running totals; a pinned date that has passed
+// (every other test here: TODAY is long gone) is a finished day and carries no marker.
+test('while today is under way, its row and the week that ends on it say so', async () => {
+  const { db, d1 } = seeded()
+  insert(db, 'journal_entries', { date: TODAY, weight_lbs: 187 })
+  const sheet = await buildAskContext(d1, TODAY, PROTOCOL, true)
+  assert.match(sheet.split('\n\n')[0], /^Today is 2026-11-16\. The day is still under way: .* totals so far\.$/)
+  assert.equal(section(sheet, 'Daily detail').at(-1), '2026-11-16 (today, still under way: totals so far): 187lbs, no doses logged yet')
+  const weeks = section(sheet, 'Weekly aggregates').slice(1)
+  assert.ok(weeks.at(-1).startsWith('2026-11-10 → 2026-11-16 (ends today, a day still under way): '), weeks.at(-1))
+  assert.equal(weeks.filter(l => l.includes('under way')).length, 1, 'only the week that ends today')
+
+  const finished = await buildAskContext(d1, TODAY, PROTOCOL)
+  assert.doesNotMatch(finished, /under way|logged yet/, 'a date that has passed is a finished day')
+  assert.equal(section(finished, 'Daily detail').at(-1), '2026-11-16: 187lbs, no doses')
+})
+
 test('an empty database is a sheet that says "none", block by block', async () => {
   const sheet = await buildAskContext(d1Of(freshDb()), TODAY, { rules: [], standing: [], asNeeded: [] })
   assert.ok(sheet.startsWith('Today is 2026-11-16.'))

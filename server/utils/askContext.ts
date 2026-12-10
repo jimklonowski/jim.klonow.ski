@@ -11,6 +11,7 @@ import { MEAL_SLOTS, MEAL_SLOT_LABELS, dayNutrition, hasFullFigures, isWholeDay,
 import type { JournalRow, SodaEntry, Vial } from '#shared/types/journal'
 import { calcConcentration } from '#shared/utils/peptideCalc'
 import { roundTo, shiftDays } from '#shared/utils/dates'
+import { localToday } from '#shared/utils/time'
 import { mean } from '#shared/utils/stats'
 import { computeTrends, formatTrendLines } from '#shared/utils/trends'
 import { eventContext } from '#shared/utils/protocolEvents'
@@ -193,8 +194,12 @@ function compoundLines(journal: JournalRow[]): string[] {
     )
 }
 
-/** Trailing weekly aggregates so month-scale questions don't need day rows. */
-function weeklyLines(journal: JournalRow[], health: Array<Record<string, unknown>>, workouts: Array<Record<string, unknown>>, today: string, weeks: number, estimates: EstimateIndex): string[] {
+/**
+ * Trailing weekly aggregates so month-scale questions don't need day rows. The last window ends
+ * on `today`, so while that day is under way it is a week of six days and a part of one, and
+ * says so: its water, soda and food averages were otherwise read against whole weeks.
+ */
+function weeklyLines(journal: JournalRow[], health: Array<Record<string, unknown>>, workouts: Array<Record<string, unknown>>, today: string, weeks: number, estimates: EstimateIndex, underWay: boolean): string[] {
   const lines: string[] = []
   for (let w = weeks - 1; w >= 0; w--) {
     const end = shiftDays(today, -7 * w)
@@ -217,13 +222,18 @@ function weeklyLines(journal: JournalRow[], health: Array<Record<string, unknown
       waterText(j),
       foodText(j, estimates)
     ].filter(Boolean)
-    lines.push(`${start} → ${end}: ${parts.join(', ')}`)
+    lines.push(`${start} → ${end}${underWay && w === 0 ? ' (ends today, a day still under way)' : ''}: ${parts.join(', ')}`)
   }
   return lines
 }
 
-/** Recent daily detail: vitals, doses, notes — where the fine-grained questions live. */
-function dailyLines(journal: JournalRow[], health: Array<Record<string, unknown>>, since: string, estimates: EstimateIndex): string[] {
+/**
+ * Recent daily detail: vitals, doses, notes — where the fine-grained questions live. `underWay`
+ * is today's date while the day is still in progress (else null): that row is marked as totals
+ * so far, and its empty dose list as not yet logged. Asked at 10:00 whether the water was low
+ * this week, the model otherwise ranked a morning's 20 oz against finished days.
+ */
+function dailyLines(journal: JournalRow[], health: Array<Record<string, unknown>>, since: string, estimates: EstimateIndex, underWay: string | null): string[] {
   const byDate = new Map(health.map(h => [h.date as string, h]))
   return journal
     .filter(e => e.date >= since)
@@ -237,13 +247,13 @@ function dailyLines(journal: JournalRow[], health: Array<Record<string, unknown>
         e.hrv != null ? `hrv ${e.hrv}` : null,
         h?.recovery_score != null ? `recovery ${h.recovery_score}%` : null,
         h?.sleep_total_min != null ? `sleep ${h.sleep_total_min}min` : null,
-        doses ? `doses: ${doses}` : 'no doses',
+        doses ? `doses: ${doses}` : e.date === underWay ? 'no doses logged yet' : 'no doses',
         e.sodas?.length ? sodaText(e.sodas, 'soda', estimates) : null,
         hydrationOz(e) ? `water ${hydrationOz(e)} oz` : null,
         mealsText(e, estimates),
         e.notes?.trim() ? `note: "${e.notes.trim().replace(/\s*\n+\s*/g, ' / ').slice(0, 200)}"` : null
       ].filter(Boolean)
-      return `${e.date}: ${parts.join(', ')}`
+      return `${e.date}${e.date === underWay ? ' (today, still under way: totals so far)' : ''}: ${parts.join(', ')}`
     })
 }
 
@@ -268,8 +278,11 @@ const DAILY_WINDOW_DAYS = 35
 const WEEKLY_WINDOW_WEEKS = 20
 
 /** The full fact sheet. `today` as YYYY-MM-DD in the reader's timezone; `protocol` the request's
- * schedule (protocolFor), which decides which compounds count as standing for the trend anchors. */
-export async function buildAskContext(db: D1Database, today: string, protocol: ProtocolData): Promise<string> {
+ * schedule (protocolFor), which decides which compounds count as standing for the trend anchors.
+ * `underWay`: whether `today` is still in progress — true unless the page pinned a date that has
+ * since passed. The sheet then says so and marks the day's row and the week that ends on it (the
+ * prompt audit, PA9); it changes only at midnight, so the cached prefix holds through a day. */
+export async function buildAskContext(db: D1Database, today: string, protocol: ProtocolData, underWay: boolean = today >= localToday()): Promise<string> {
   // The planned cycles are read once and shared: five of the builders below want them, and each
   // used to read the table for itself (audit #44 item 51).
   const cycles = loadCycles(db)
@@ -328,7 +341,7 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
   const weightNow = describeTrend(weightTrend(weighInsOf(journal), today))
 
   const sections = [
-    `Today is ${today}.`,
+    `Today is ${today}.${underWay ? ' The day is still under way: its row in the daily detail (when it has one yet) and the last weekly aggregate, which ends today, hold totals so far.' : ''}`,
     weightNow ? `Weight now: ${weightNow} — the trend is the gap-aware EMA of the weigh-ins, the rate the 14-day slope; prefer these to single-day readings.` : '',
     profile,
     supplements,
@@ -348,8 +361,8 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
     vials.length ? `Vial inventory (/tools/inventory; "active" is open and being drawn from):\n${vials.join('\n')}` : '',
     trendLines.length ? `Sustained trends (precomputed multi-week shifts):\n${trendLines.join('\n')}` : '',
     'Meal figures: label figures for known meals, otherwise model estimates from the meal text (about ±25 % per meal). A day marked "floor" has a meal with no figures. Treat them as trend and protein adequacy, not measured intake.',
-    `Weekly aggregates, last ${WEEKLY_WINDOW_WEEKS} weeks:\n${weeklyLines(journal, health, workouts, today, WEEKLY_WINDOW_WEEKS, estimates).join('\n') || 'none'}`,
-    `Daily detail, last ${DAILY_WINDOW_DAYS} days:\n${dailyLines(journal, health, shiftDays(today, -DAILY_WINDOW_DAYS), estimates).join('\n') || 'none'}`,
+    `Weekly aggregates, last ${WEEKLY_WINDOW_WEEKS} weeks:\n${weeklyLines(journal, health, workouts, today, WEEKLY_WINDOW_WEEKS, estimates, underWay).join('\n') || 'none'}`,
+    `Daily detail, last ${DAILY_WINDOW_DAYS} days:\n${dailyLines(journal, health, shiftDays(today, -DAILY_WINDOW_DAYS), estimates, underWay ? today : null).join('\n') || 'none'}`,
     `Recent workouts (last ${DAILY_WINDOW_DAYS} days; merged Apple+Whoop):\n${recentWorkouts.join('\n') || 'none'}`
   ]
   return sections.filter(Boolean).join('\n\n')

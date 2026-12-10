@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { caffeineDayFact, dayPartOf, dayUnderWayFact, intakeTargetsFor, proteinTargetDayFact, proteinTargetWeekFact, sodiumFibreFact, waterGoalDayFact, waterGoalWeekFact } from '../shared/utils/intakeTargets.ts'
 import { dailyDigestPrompt, readerContext, weeklyDigestPrompt } from '../server/utils/digestPrompts.ts'
 import { labsSummaryPrompt } from '../server/utils/summaryPrompts.ts'
+import { clinicalCalcs } from '../shared/utils/clinicalCalcs.ts'
 import { AS_NEEDED, RULES, STANDING } from './_fixtures/protocol.mjs'
 import { GOALS } from './_fixtures/context.mjs'
 
@@ -60,7 +61,7 @@ test('a day still under way: the water left is "to go", and the sheet and the pr
   assert.match(open, /Check-in for Thursday, Nov 19, 2026, written at 05:10 Chicago time with the day still under way:/)
   assert.ok(open.includes('"Day still under way" line'), 'the rules point at the line the sheet prints')
   assert.match(open, /never say it "ended"/)
-  assert.match(open, /what stands out about the day so far —/)
+  assert.match(open, /what stands out about the day so far,/)
   const closed = dailyDigestPrompt('2026-11-19', 'Water: 92 oz', '', protocol, GOALS)
   assert.match(closed, /Recap for Thursday, Nov 19, 2026:/)
   assert.doesNotMatch(closed, /check-in|Check-in for|"Day still under way" line|day so far/, 'a closed day\'s prompt is unchanged')
@@ -115,6 +116,11 @@ test('the prompts read the lines the fact sheet emits, and the reader paragraph 
   assert.doesNotMatch(readerContext('2026-10-01', protocol, GOALS), /Current goals/, 'a prompt for a day before the goals were stated has none')
   assert.doesNotMatch(readerContext('2026-11-19', protocol, []), /Current goals/, 'and with no goal on file, none is invented')
   assert.match(labs, /Current goals \(stated 2026-10-23\)/, 'the labs summary reads the goal it is handed')
+  // The prompt audit, PA8: the calculators hand over a PSA that is already doubled on a 5-ARI,
+  // and the prompt used to tell the model to double an on-treatment PSA as well.
+  assert.doesNotMatch(labs, /double an on-treatment PSA/, 'the prompt does not ask for a second doubling')
+  const adjusted = clinicalCalcs([], { date: '2026-11-19', markers: { psa: 1 } }, { birthDate: null, fiveAri: () => null }).find(c => c.key === 'psa_adjusted')
+  assert.ok(labs.includes(`"${adjusted.label}"`), `the prompt names the calculator's line as the calculator labels it ("${adjusted.label}")`)
 })
 
 // Audit #44 item 34: the sodium line called half a day complete, and the caffeine line could

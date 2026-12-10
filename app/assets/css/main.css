@@ -369,6 +369,45 @@
   }
 }
 
+/* A draw or scan summary (LabsSummaryProse): Markdown through Nuxt UI's prose components, set to
+   the density of the plain text it replaced. Unlayered on purpose — the prose components size
+   themselves with utilities (my-5, leading-7), which outrank anything in a layer. */
+.summary-prose p {
+  margin: 0.8em 0;
+  line-height: inherit;
+  /* A summary stored as plain text carries its lists as single line breaks. */
+  white-space: pre-line;
+}
+.summary-prose ul,
+.summary-prose ol {
+  margin: 0.3em 0 0.8em;
+  padding-left: 1.6em;
+}
+.summary-prose ul {
+  list-style: disc;
+}
+.summary-prose p:has(+ ul),
+.summary-prose p:has(+ ol) {
+  margin-bottom: 0.3em;
+}
+.summary-prose li {
+  margin: 0.15em 0;
+  padding-left: 0.2em;
+  line-height: inherit;
+}
+.summary-prose li::before {
+  content: none;
+}
+.summary-prose li::marker {
+  color: var(--color-faint);
+}
+.summary-prose .comark-content > :first-child {
+  margin-top: 0;
+}
+.summary-prose .comark-content > :last-child {
+  margin-bottom: 0;
+}
+
 /* ── Touch (audit #44 item 55) ────────────────────────────────────────────────
    Everything here is keyed on `pointer: coarse`, so nothing changes under a mouse. */
 

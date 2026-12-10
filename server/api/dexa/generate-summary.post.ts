@@ -143,10 +143,15 @@ export default defineEventHandler(async (event) => {
   const startedAt = Date.now()
   let response
   try {
-    response = await createAnthropic(SUMMARY_CLIENT_OPTIONS).messages.create({
+    // The beta surface, for `fallbacks`, as in the labs summary (the reason is written there): a
+    // request the model's safety classifiers decline is re-run inside this call on the model
+    // Anthropic recommends, so `response.model` is the one that wrote the text.
+    response = await createAnthropic(SUMMARY_CLIENT_OPTIONS).beta.messages.create({
       model: AI_MODELS.summary,
       // Same budget as the labs summary: 3-4 paragraphs of prose plus adaptive thinking.
       max_tokens: 16_000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
       output_config: { effort: 'medium' },
       messages: [{ role: 'user', content: prompt }]
     })
@@ -154,7 +159,10 @@ export default defineEventHandler(async (event) => {
   catch (err) {
     throw aiError(err, 'summary')
   }
-  logAiUsage('summary', AI_MODELS.summary, response.usage, response.stop_reason, startedAt)
+  // The model that answered: the fallback's when the first one declined.
+  const writtenBy = response.model || AI_MODELS.summary
+  logAiUsage('summary', writtenBy, response.usage, response.stop_reason, startedAt)
+  if (response.stop_reason === 'refusal') logWarn('ai', 'summary declined', response.stop_details ?? null)
   assertCompleted(response.stop_reason, 'summary')
 
   const summary = textOf(response.content)
@@ -162,7 +170,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 502, message: 'Summary generation returned no text' })
   }
 
-  const provenance = { model: AI_MODELS.summary, promptHash: promptHash(prompt), at: new Date().toISOString() }
+  const provenance = { model: writtenBy, promptHash: promptHash(prompt), at: new Date().toISOString() }
   // Audited like every other owner write on the row: a regeneration replaces the prose and its
   // provenance, and a worse rewrite (or a prompt change that regressed) is otherwise gone for good.
   const before = await auditBefore(event, 'dexa_entries', date)

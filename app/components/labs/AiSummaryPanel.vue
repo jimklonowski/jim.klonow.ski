@@ -34,6 +34,10 @@ const toast = useToast()
 
 const Noun = computed(() => props.noun.charAt(0).toUpperCase() + props.noun.slice(1))
 
+// The collapsed line: the summary's opening paragraph as plain text. The labs summary is
+// Markdown (LabsSummaryProse renders it when open), so its emphasis marks come off here.
+const preview = computed(() => (props.summary?.text ?? '').trim().split(/\n\s*\n/)[0]!.replace(/\*\*|__/g, '').replace(/\s+/g, ' '))
+
 async function regenerate() {
   if (regenerating.value) return
   regenerating.value = true
@@ -95,12 +99,16 @@ async function onPinUnlocked() {
     >
       Comparing the {{ formatDate(latestDate) }} {{ noun }} against your history…
     </p>
+    <LabsSummaryProse
+      v-else-if="summary && open"
+      class="mt-2"
+      :text="summary.text"
+    />
     <p
       v-else-if="summary"
-      class="mt-2 text-row leading-[1.7] text-dim whitespace-pre-line"
-      :class="open ? '' : 'line-clamp-1'"
+      class="mt-2 text-row leading-[1.7] text-dim line-clamp-1"
     >
-      {{ summary.text }}
+      {{ preview }}
     </p>
     <!-- Provenance: only summaries written since it was recorded carry it. -->
     <p

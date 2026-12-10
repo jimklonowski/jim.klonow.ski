@@ -166,12 +166,25 @@ export default defineEventHandler(async (event) => {
   const startedAt = Date.now()
   let response
   try {
-    response = await createAnthropic(SUMMARY_CLIENT_OPTIONS).messages.create({
+    // The beta surface, for `fallbacks`: a model's safety classifiers can decline a request, and
+    // Opus 5.5's `bio` one did decline this prompt — a false positive, mid-reasoning over iron
+    // and lipids. On the 2026-10-17 draw (2026-12-10) it declined one run in three under the
+    // earlier wording and nine in nine under the Markdown wording, each ending in "the model
+    // declined" with nothing saved, which is why the summary moved to Fable 5.2 (AI_MODELS).
+    // Fable did not decline in three runs, but it has the same classifiers, so the fallback
+    // stays: the API re-runs a declined request, inside this same call, on the model Anthropic
+    // recommends for that category (Opus 5 for `bio`), and a summary may then be written by
+    // that model. `response.model` says which, and it is what the provenance records. A
+    // declined attempt plus the re-run took 77-160 s against the 240 s timeout in
+    // SUMMARY_CLIENT_OPTIONS.
+    response = await createAnthropic(SUMMARY_CLIENT_OPTIONS).beta.messages.create({
       model: AI_MODELS.summary,
-      // ~600 words of prose plus the step lines. The old 2048 cap could truncate a summary of a
-      // wide panel mid-sentence, and the truncated text was stored as though it were finished.
-      // Adaptive thinking shares the max_tokens budget with the prose, hence the headroom.
+      // The old 2048 cap could truncate a summary of a wide panel mid-sentence, and the truncated
+      // text was stored as though it were finished. Adaptive thinking shares the max_tokens
+      // budget with the prose, hence the headroom.
       max_tokens: 16_000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
       output_config: { effort: 'medium' },
       messages: [{ role: 'user', content: prompt }]
     })
@@ -179,7 +192,11 @@ export default defineEventHandler(async (event) => {
   catch (err) {
     throw aiError(err, 'summary')
   }
-  logAiUsage('summary', AI_MODELS.summary, response.usage, response.stop_reason, startedAt)
+  // The model that answered: the fallback's when the first one declined.
+  const writtenBy = response.model || AI_MODELS.summary
+  logAiUsage('summary', writtenBy, response.usage, response.stop_reason, startedAt)
+  // A decline that no fallback rescued names its category (stop_details).
+  if (response.stop_reason === 'refusal') logWarn('ai', 'summary declined', response.stop_details ?? null)
   assertCompleted(response.stop_reason, 'summary')
 
   const summary = textOf(response.content)
@@ -187,7 +204,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 502, message: 'Summary generation returned no text' })
   }
 
-  const provenance = { model: AI_MODELS.summary, promptHash: promptHash(prompt), at: new Date().toISOString() }
+  const provenance = { model: writtenBy, promptHash: promptHash(prompt), at: new Date().toISOString() }
   // Audited like every other owner write on the row: a regeneration replaces the prose and its
   // provenance, and a worse rewrite (or a prompt change that regressed) is otherwise gone for good.
   const before = await auditBefore(event, 'labs_entries', date)

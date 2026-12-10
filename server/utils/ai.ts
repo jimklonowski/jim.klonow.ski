@@ -24,6 +24,13 @@ export function promptHash(prompt: string): string {
  * Sonnet call states its level; it also declines in more categories, which the /ask stream now
  * handles. The Opus 5.5 surfaces stay: extraction errors become permanent lab history and the
  * summary is the judgment-heavy piece, at a few calls a month.
+ *
+ * 2026-12-10: the two prose summaries moved Opus 5.5 → Fable 5.2. Opus 5.5's `bio` safety
+ * classifier declined the labs summary — one run in three under the earlier wording, nine in
+ * nine once the prompt asked for a section per system — and every decline is a failed upload
+ * step with nothing saved. Fable 5.2 wrote the same draw three times in three, in 99-110 s, and
+ * kept closest to the length asked for. About $0.47 a summary against about $0.15, at a few
+ * summaries a month. Extraction, parsing and nutrition stay on Opus 5.5: none has declined.
  */
 export const AI_MODELS = {
   /** /ask — conversational, streams, prompt-cached fact sheet. */
@@ -32,8 +39,8 @@ export const AI_MODELS = {
   digest: 'claude-sonnet-5-5',
   /** Lab/DEXA/echo PDF → structured JSON. */
   extract: 'claude-opus-5-5',
-  /** Prose trend summary for a draw. */
-  summary: 'claude-opus-5-5',
+  /** Prose trend summary for a draw or a DEXA scan. */
+  summary: 'claude-fable-5-2',
   /** Freeform stockpile text → inventory rows (structured output). */
   parse: 'claude-opus-5-5',
   /**
@@ -52,10 +59,11 @@ const DEFAULT_TIMEOUT_MS = 90_000
 const DEFAULT_MAX_RETRIES = 2
 
 /**
- * The two prose summaries (labs, DEXA) run Opus at medium effort over a whole panel, and the
- * SDK retries a timed-out attempt from scratch: the 65-marker Whoop draw of 2026-10-17 took 62 s
- * and then 84 s on single attempts, six seconds inside the default, and a slower run would have
- * burned three full attempts (each still billed) before a 504. One long attempt and one retry.
+ * The two prose summaries (labs, DEXA) run at medium effort over a whole panel, and the SDK
+ * retries a timed-out attempt from scratch: the 65-marker Whoop draw of 2026-10-17 took 62 s
+ * and then 84 s on single attempts on Opus 5.5, six seconds inside the default, and a slower
+ * run would have burned three full attempts (each still billed) before a 504. On Fable 5.2 the
+ * same draw takes 99-110 s. One long attempt and one retry.
  */
 export const SUMMARY_CLIENT_OPTIONS = { timeout: 240_000, maxRetries: 1 } as const
 

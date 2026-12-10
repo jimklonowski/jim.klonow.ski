@@ -329,12 +329,11 @@
         >
           Comparing this {{ reportType === 'dexa' ? 'scan' : 'draw' }} against your history…
         </p>
-        <p
+        <LabsSummaryProse
           v-else-if="summary"
-          class="mt-2 text-row leading-[1.7] text-dim whitespace-pre-line"
-        >
-          {{ summary }}
-        </p>
+          class="mt-2"
+          :text="summary"
+        />
         <p
           v-else
           class="mt-2 text-row text-muted"
