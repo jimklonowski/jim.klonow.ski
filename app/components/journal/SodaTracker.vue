@@ -44,7 +44,7 @@
         data-soda-quick-add
         @click="quickAdd()"
       >
-        <span class="truncate min-w-0">{{ adding ? 'LOGGING…' : `+ ${quickAddLabel}` }}</span>
+        <span class="truncate min-w-0">{{ addingPlain ? 'LOGGING…' : `+ ${quickAddLabel}` }}</span>
       </button>
       <button
         v-if="!readonly"
@@ -72,7 +72,7 @@
             :disabled="adding || !listLoaded"
             data-soda-quick-add
             @click="quickAdd()"
-          >{{ adding ? 'logging…' : `+ ${quickAddLabel}` }}</button>
+          >{{ addingPlain ? 'logging…' : `+ ${quickAddLabel}` }}</button>
           <span class="text-faint">·</span>
           <button
             type="button"
@@ -102,6 +102,29 @@
         </span>
       </div>
     </template>
+
+    <!-- The other drinks of the last two weeks, one tap each (audit #44 item 74): ranked by what
+         is usually logged around this time of day, the quick-add's own drink left out — it has
+         its button. A chip says what its tap writes: the drink and its container. -->
+    <div
+      v-if="!readonly && recent.length"
+      class="flex flex-wrap gap-2"
+      :class="compact ? 'mt-2.5' : 'mt-3'"
+      data-recent-drinks
+    >
+      <button
+        v-for="d in recent"
+        :key="d.key"
+        type="button"
+        class="tui-btn min-w-0 max-w-full px-2.5 py-1.5 [--tap-l:4px] [--tap-r:4px] [--tap-y:4px]"
+        :disabled="adding"
+        :title="recentDrinkTitle(d)"
+        :data-recent-drink="d.key"
+        @click="logDrink(d.drink, d.size)"
+      >
+        <span class="truncate min-w-0">{{ addingKey === d.key ? 'LOGGING…' : `+ ${quickAddLabelOf(d)}` }}</span>
+      </button>
+    </div>
 
     <div
       v-if="customOpen && !readonly"
@@ -140,7 +163,7 @@
           :disabled="adding || !listLoaded"
           @click="quickAdd(true)"
         >
-          {{ adding ? 'LOGGING…' : '+ LOG THIS' }}
+          {{ addingPlain ? 'LOGGING…' : '+ LOG THIS' }}
         </button>
         <!-- The label form for whatever drink is named here, logged today or not: the way in to
              a drink's figures without having to log one first. -->
@@ -208,6 +231,19 @@
               data-drink-label
             >{{ figuresChip(s) }}</span>
           </template>
+          <!-- The same drink once more, now (item 74): the second can is a tap on the first. -->
+          <button
+            v-if="!readonly && s.drink?.trim()"
+            type="button"
+            class="text-meta text-muted hover:text-accent cursor-pointer disabled:opacity-50"
+            :disabled="adding || !listLoaded"
+            :title="`Log another ${sodaLabel(s)} now`"
+            :aria-label="`Log another ${sodaLabel(s)} now`"
+            data-drink-again
+            @click="logDrink(s.drink, s.size)"
+          >
+            again
+          </button>
           <!-- A tap the outbox is still sending has no server index to remove by; it is marked
                instead, and its ✕ takes it out of the outbox (the ordinary one comes back once
                it lands). -->
@@ -257,6 +293,7 @@ import { SODA_SIZES } from '~/data/journal'
 import type { SodaEntry } from '~/data/journal'
 import { DRINK_GROUPS, DRINK_KIND_LABELS, LATE_CAFFEINE_HOUR, drinkFigures, drinkInfo, drinkSource, drinkTotals, hydrates, indexDrinkLabels, isSodaEntry, lateCaffeineMg, sodasOnly } from '#shared/utils/drinks'
 import { lastSoda as lastSodaOf, quickAddLabel as quickAddLabelOf } from '#shared/utils/soda'
+import { recentDrinkTitle, recentDrinks, repeatDrinkKey } from '#shared/utils/repeats'
 import { discardTap, flushPending, isNoResponse, isPendingId, keepTap, newTapId } from '~/composables/useQuickLogOutbox'
 
 withDefaults(defineProps<{
@@ -360,6 +397,15 @@ const customLabelTitle = computed(() => {
       : 'Not in the built-in table: typical figures for its kind are used — enter the can\'s own'
 })
 const adding = ref(false)
+/** The drink whose chip or "again" is in flight (repeatDrinkKey); null for the quick-add and the custom form. */
+const addingKey = ref<string | null>(null)
+const addingPlain = computed(() => adding.value && addingKey.value == null)
+
+// The recent-drink chips (shared/utils/repeats.ts), ranked for the time of day — re-read each
+// minute so a tab left open since the morning offers the evening's drinks in the evening.
+const clock = ref(localTimeNow())
+if (import.meta.client) useIntervalFn(() => (clock.value = localTimeNow()), 60_000)
+const recent = computed(() => recentDrinks(entries.value, { date: today.value, time: clock.value, exclude: lastSoda.value }))
 
 // Reassigns `data.value` (rather than mutating an entry in place) so the update is guaranteed to
 // be picked up by `useAsyncData`'s reactivity regardless of its `deep` option.
@@ -367,13 +413,30 @@ function applySodasLocally(date: string, sodas: SodaEntry[]) {
   patchJournalDay(data, date, { sodas })
 }
 
+/** The header's quick-add (the last soda again) or the custom form's "+ LOG THIS". */
 async function quickAdd(useCustom = false) {
-  if (adding.value || !listLoaded.value) return
+  const logged = await logDrink(useCustom ? customDrink.value : lastDrink.value, useCustom ? customSize.value : lastSize.value, false)
+  if (!useCustom || !logged) return
+  if (logged === 'sent') {
+    customDrink.value = ''
+    customSize.value = ''
+  }
+  customOpen.value = false
+}
+
+/**
+ * The one write: a drink logged today, now. `named` marks a tap that names its drink — a chip or
+ * a row's "again" — so that control, not the quick-add, shows it is in flight. Answers 'sent',
+ * 'kept' (offline, held in the outbox and shown as pending) or null when nothing was logged.
+ */
+async function logDrink(drinkIn: string | null | undefined, sizeIn: string | null | undefined, named = true): Promise<'sent' | 'kept' | null> {
+  if (adding.value || !listLoaded.value) return null
   adding.value = true
   const date = localDateStr()
   const time = localTimeStr()
-  const drink = (useCustom ? customDrink.value : lastDrink.value) || undefined
-  const size = (useCustom ? customSize.value : lastSize.value) || undefined
+  const drink = drinkIn || undefined
+  const size = sizeIn || undefined
+  if (named) addingKey.value = repeatDrinkKey(drink, size)
   // The tap's own id rides with it (and in the outbox): the server skips a replay it already holds.
   const id = newTapId()
   try {
@@ -386,25 +449,21 @@ async function quickAdd(useCustom = false) {
     flushPending()
     // The status line's "soda N today" reads the scalar shell summary, not this list.
     await refreshNuxtData('overview')
-    if (useCustom) {
-      customDrink.value = ''
-      customSize.value = ''
-      customOpen.value = false
-    }
+    return 'sent'
   }
   catch (err) {
     // No answer at all (offline): keep the tap and show it as logged, pending (useQuickLogOutbox).
     const kept = isNoResponse(err) ? keepTap({ id, kind: 'soda', date, time, drink, size }, toast) : null
     if (kept) {
       applySodasLocally(date, [...(entries.value.find(e => e.date === date)?.sodas ?? []), kept as SodaEntry])
-      if (useCustom) customOpen.value = false
+      return 'kept'
     }
-    else {
-      toast.add({ title: 'Failed to log soda', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
-    }
+    toast.add({ title: 'Failed to log the drink', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
+    return null
   }
   finally {
     adding.value = false
+    addingKey.value = null
   }
 }
 

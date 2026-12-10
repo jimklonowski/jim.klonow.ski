@@ -113,26 +113,49 @@
           </button>
         </div>
 
-        <!-- Each opener names its slot for assistive tech: six "+ add" buttons read the same otherwise. -->
-        <button
-          v-else-if="!readonly && row.snack"
-          type="button"
-          class="text-left text-meta text-ghost hover:text-accent cursor-pointer tap [--tap-y:0.1875rem]"
-          :aria-label="`Add ${row.fullLabel.toLowerCase()}`"
-          @click="startEdit(row.slot)"
-        >
-          + {{ row.label.toLowerCase() }}
-        </button>
-        <button
+        <!-- Each opener names its slot for assistive tech: six "+ add" buttons read the same otherwise.
+             Beside it, the slot's usual meals of the last three weeks (audit #44 item 74,
+             shared/utils/repeats.ts): a tap saves that text as it stands in the log — no input,
+             no keyboard. A chip is a meal logged at least twice in the window; none, no chips.
+             Of the snack rows only the one for this part of the day carries them. -->
+        <div
           v-else-if="!readonly"
-          type="button"
-          class="text-left cursor-pointer tap [--tap-y:0.1875rem]"
-          :class="row.slot === suggestedSlot ? 'text-accent hover:text-accent-hover' : 'text-faint hover:text-accent'"
-          :aria-label="`Add ${row.fullLabel.toLowerCase()}`"
-          @click="startEdit(row.slot)"
+          class="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-1"
         >
-          + add{{ row.slot === suggestedSlot ? ` ${row.label.toLowerCase()}` : '' }}
-        </button>
+          <button
+            v-if="row.snack"
+            type="button"
+            class="text-left text-meta text-ghost hover:text-accent cursor-pointer tap [--tap-y:0.1875rem]"
+            :aria-label="`Add ${row.fullLabel.toLowerCase()}`"
+            @click="startEdit(row.slot)"
+          >
+            + {{ row.label.toLowerCase() }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="text-left cursor-pointer tap [--tap-y:0.1875rem]"
+            :class="row.slot === suggestedSlot ? 'text-accent hover:text-accent-hover' : 'text-faint hover:text-accent'"
+            :aria-label="`Add ${row.fullLabel.toLowerCase()}`"
+            @click="startEdit(row.slot)"
+          >
+            + add{{ row.slot === suggestedSlot ? ` ${row.label.toLowerCase()}` : '' }}
+          </button>
+          <button
+            v-for="f in favorites[row.slot]"
+            :key="f.key"
+            type="button"
+            class="inline-flex min-w-0 max-w-full px-1.5 py-0.5 border border-line-soft text-meta hover:border-line-accent hover:text-accent cursor-pointer disabled:opacity-50 tap [--tap-y:0.1875rem] [--tap-l:0.3125rem] [--tap-r:0.3125rem]"
+            :class="row.snack ? 'text-faint' : 'text-dim'"
+            :disabled="saving"
+            :title="favoriteTitle(row.fullLabel, f)"
+            :aria-label="`Log ${f.text} as ${row.fullLabel.toLowerCase()}`"
+            :data-meal-chip="row.slot"
+            @click="logFavorite(row.slot, f.text)"
+          >
+            <span class="truncate min-w-0">{{ f.text }}</span>
+          </button>
+        </div>
         <span
           v-else-if="!row.snack"
           class="text-faint"
@@ -279,9 +302,10 @@
 // POST /api/journal/meal (one slot, json_set) and are reflected into the shared journal store
 // like the soda and water taps.
 import {
-  MEAL_SLOTS, MEAL_SLOT_LABELS, MEAL_SLOT_PLACEHOLDERS, dayNutrition, fmtKcal, fmtMacros, isSnackSlot, knownMeals, mealHistoryBySlot,
-  nutritionAverage, nutritionIsEstimated, nutritionWindow, resolveMealText, slotForTime, unestimatedMeals, type MealSlot
+  MEAL_SLOTS, MEAL_SLOT_LABELS, MEAL_SLOT_PLACEHOLDERS, dayNutrition, fmtEstimate, fmtKcal, fmtMacros, isSnackSlot, knownMeals, lookupEstimate,
+  mealHistoryBySlot, nutritionAverage, nutritionIsEstimated, nutritionWindow, resolveMealText, slotForTime, unestimatedMeals, type MealSlot
 } from '#shared/utils/nutrition'
+import { FAVORITE_MEAL_DAYS, favoritesBySlot, type FavoriteMeal } from '#shared/utils/repeats'
 import { PROFILE_FIELDS } from '#shared/utils/profile'
 import { proteinTargetFor, proteinTargetNote } from '#shared/utils/proteinTarget'
 
@@ -464,6 +488,20 @@ async function saveSlot(slot: MealSlot) {
   await writeSlot(slot, resolved.text, resolved.changed)
 }
 
+// --- the slot's usual meals, one tap each (item 74) ---
+// The clock picks the one snack row that carries chips (the morning's, afternoon's or evening's).
+const favorites = computed(() => favoritesBySlot(entries.value, today.value, clock.value))
+/** "Log as lunch: chicken rice bowl — 4× in the last 21 days · ≈ 610 kcal · 45P 62C 18F". */
+function favoriteTitle(slotLabel: string, f: FavoriteMeal): string {
+  const figures = lookupEstimate(index.value, f.text)
+  return `Log as ${slotLabel.toLowerCase()}: ${f.text} — ${f.count}× in the last ${FAVORITE_MEAL_DAYS} days${figures ? ` · ${fmtEstimate(figures)}` : ''}`
+}
+/** A chip's tap: the slot is saved as that text. Not over a meal the card has since been told of. */
+async function logFavorite(slot: MealSlot, text: string) {
+  if (todayEntry.value?.food?.[slot]?.trim()) return
+  await writeSlot(slot, text, false)
+}
+
 /** A saved row's "did you mean …?" taken: the slot is re-saved as that spelling. */
 async function pairSlot(slot: MealSlot, text: string) {
   await writeSlot(slot, text, true)
@@ -480,7 +518,8 @@ async function writeSlot(slot: MealSlot, text: string, matched: boolean) {
       body: { date, slot, text }
     })
     applyFoodLocally(date, food)
-    editing.value = null
+    // Only this slot's own input closes: a chip tapped on another row leaves a draft being typed.
+    if (editing.value === slot) editing.value = null
     if (matched) {
       toast.add({ title: `Saved as "${text}"`, description: 'Matched a meal that already has figures. Edit the slot if that was wrong.', color: 'info', icon: 'i-lucide-link' })
     }
