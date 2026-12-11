@@ -494,27 +494,50 @@
               v-if="form.sodas.length"
               class="space-y-2 mt-2.5"
             >
+              <!-- Two lines a drink (audit #44 item 78): the name has the first to itself — three
+                   fields and the ✕ on one line left it a third of a phone's width, "7 Up Shirley
+                   Temple" cut off — with, in its label row, what the row will be read as: its
+                   kind when it is not a soda, its calories and whose figures those are. The chip
+                   opens the drink's label form. The time, the size and the ✕ share the second. -->
               <div
                 v-for="(soda, i) in form.sodas"
                 :key="i"
-                class="grid grid-cols-12 gap-2 items-end"
+                class="grid grid-cols-12 gap-x-2 gap-y-1.5 items-end"
+                :class="i ? 'pt-2 border-t border-line-soft' : ''"
+                data-drink-row
               >
                 <UFormField
-                  label="Time"
-                  class="col-span-3"
-                  :ui="FIELD_UI"
-                >
-                  <UInput
-                    v-model="soda.time"
-                    type="time"
-                    class="w-full"
-                  />
-                </UFormField>
-                <UFormField
                   label="Drink"
-                  class="col-span-4"
-                  :ui="FIELD_UI"
+                  class="col-span-12"
+                  :ui="DRINK_FIELD_UI"
                 >
+                  <template #hint>
+                    <span
+                      class="flex flex-wrap items-center justify-end gap-x-2"
+                      data-drink-reading
+                    >
+                      <template v-if="soda.drink?.trim()">
+                        <span
+                          v-if="!drinkCounting(soda.drink).soda"
+                          class="text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
+                          :title="drinkCounting(soda.drink).water ? 'Not counted as a soda; its ounces count toward the water goal' : 'Not counted as a soda'"
+                          data-drink-kind
+                        >{{ drinkCounting(soda.drink).noun }}</span>
+                        <JournalDrinkChip
+                          :drink="soda.drink"
+                          :size="soda.size"
+                          :readonly="!canEdit"
+                          class="tap [--tap-y:0.5rem]"
+                          @open="openDrinkLabel(soda)"
+                        />
+                      </template>
+                      <span
+                        v-else
+                        class="text-meta text-faint"
+                        title="A drink with no name is counted as a soda, with a typical soda's figures"
+                      >unnamed = a soda</span>
+                    </span>
+                  </template>
                   <UInputMenu
                     v-model="soda.drink"
                     mode="autocomplete"
@@ -526,8 +549,19 @@
                   />
                 </UFormField>
                 <UFormField
+                  label="Time"
+                  class="col-span-5"
+                  :ui="FIELD_UI"
+                >
+                  <UInput
+                    v-model="soda.time"
+                    type="time"
+                    class="w-full"
+                  />
+                </UFormField>
+                <UFormField
                   label="Size"
-                  class="col-span-4"
+                  class="col-span-6"
                   :ui="FIELD_UI"
                 >
                   <UInputMenu
@@ -559,6 +593,12 @@
             >
               No drinks logged.
             </p>
+            <JournalDrinkLabelForm
+              v-if="canEdit && drinkLabelFor"
+              v-model:open="drinkLabelOpen"
+              :drink="drinkLabelFor.drink"
+              :size="drinkLabelFor.size"
+            />
           </section>
 
           <section>
@@ -568,10 +608,11 @@
             >
               <span class="flex items-center gap-3 text-meta">
                 <span
-                  v-if="waterOzTotal"
+                  v-if="waterParts.totalOz"
                   class="text-muted"
                   title="The pours below plus the day's sports drinks"
-                >{{ waterOzTotal }} oz</span>
+                  data-water-total
+                >{{ waterParts.totalOz }} oz<template v-if="waterDrinkNote"> · {{ waterDrinkNote }}</template></span>
                 <button
                   v-if="canEdit"
                   type="button"
@@ -921,7 +962,7 @@ import { KNOWN_COMPOUNDS, DOSE_UNITS, INJECTION_SITES, SODA_SIZES, blankEntry, b
 import type { PeptideEntry, ReconstitutionEntry, SodaEntry, WaterEntry } from '~/data/journal'
 import { newTapId } from '~/composables/useQuickLogOutbox'
 import { WATER_DEFAULT_CUP_OZ, WATER_MAX_OZ_PER_ENTRY, waterSetting } from '#shared/utils/water'
-import { DRINK_GROUPS, hydrationOz } from '#shared/utils/drinks'
+import { DRINK_GROUPS, drinkCounting, hydrationDrinkNote, hydrationOz, hydrationParts } from '#shared/utils/drinks'
 import {
   MEAL_SLOTS, MEAL_SLOT_LABELS, MEAL_SLOT_PLACEHOLDERS, dayNutrition, fmtKcal, fmtMacros, isSnackSlot, knownMeals,
   mealHistoryBySlot as mealHistoryBySlotOf, nutritionIsEstimated, resolveMealText, type MealSlot
@@ -945,6 +986,8 @@ const VITAL_UI = { ...FIELD_UI, help: 'text-(length:--text-micro) text-faint whi
 // popover on the form matches. Autocomplete mode keeps whatever is typed as the value and only
 // suggests from `items`, so off-list compounds and freeform meals still work.
 const SELECT_UI = { item: 'text-small' }
+// A drink row's label line also carries the row's reading (kind tag + figures chip), in the hint.
+const DRINK_FIELD_UI = { hint: 'min-w-0' }
 
 /** Live "≈ 0.67 mg" hint beside the Dose label for IU compounds with a known mass factor. */
 function doseHelp(p: PeptideEntry): string | undefined {
@@ -1286,7 +1329,18 @@ watch([existingEntry, listLoaded], ([, loaded], [, wasLoaded]) => {
 const foodTotals = computed(() => dayNutrition({ food: form.food, sodas: form.sodas }, estimateIndex.value))
 // The drink picker's names (sodas first) and the day's water with its sports drinks counted in.
 const DRINK_NAMES = DRINK_GROUPS.flatMap(g => g.names)
-const waterOzTotal = computed(() => hydrationOz({ water: form.water, sodas: form.sodas }))
+const waterParts = computed(() => hydrationParts({ water: form.water, sodas: form.sodas }))
+/** "+20 oz sports drink": the part of the WATER header's figure that is not one of its pours. */
+const waterDrinkNote = computed(() => hydrationDrinkNote(waterParts.value))
+
+// The label form for a drink row's chip (JournalDrinkChip): the figures of the drink named there.
+const drinkLabelFor = ref<{ drink: string, size: string | null } | null>(null)
+const drinkLabelOpen = ref(false)
+function openDrinkLabel(soda: SodaEntry) {
+  if (!soda.drink?.trim()) return
+  drinkLabelFor.value = { drink: soda.drink.trim(), size: soda.size ?? null }
+  drinkLabelOpen.value = true
+}
 const foodEstimated = computed(() => nutritionIsEstimated(foodTotals.value))
 
 /** Every meal with figures, for pairing a re-worded entry with the one it means (see resolveMealText). */

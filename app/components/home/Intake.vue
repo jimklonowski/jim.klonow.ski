@@ -70,7 +70,7 @@
       <div
         v-if="water"
         class="flex items-center gap-2"
-        :title="`${water.pours} pour${water.pours === 1 ? '' : 's'} ${dayWord}`"
+        :title="`${water.pours} pour${water.pours === 1 ? '' : 's'} ${dayWord}${water.note ? ` · ${water.note}` : ''}`"
       >
         <span class="w-14 shrink-0 text-label tracking-[0.06em] text-muted">WATER</span>
         <span class="min-w-[12ch] shrink-0 whitespace-nowrap"><span
@@ -105,6 +105,15 @@
           {{ addingWater ? '…' : `+ ${cupOz} OZ` }}
         </button>
       </div>
+      <!-- On a day a sports drink counted, the figure above is more than the pours: say whose
+           ounces the rest are (item 78). Under the figure, so the three meters stay aligned. -->
+      <p
+        v-if="water?.note"
+        class="-mt-1 pl-16 text-micro text-muted"
+        data-water-drinks
+      >
+        {{ water.note }}
+      </p>
 
       <!-- Soda has no target to fill, so its "bar" is the week: one cell per day ending on the
            shown day (outlined), soda-red when any was logged. The figure is the 7-day count. -->
@@ -201,7 +210,7 @@ const props = defineProps<{
   /** Which rule gave it ("1 g/lb × 148.2 lb lean · DEXA Sep 12" / "set by hand"), for the title. */
   targetNote?: string | null
   /** The shown day's water against the goal, or null when the role has none. */
-  water: { oz: string, ozRaw: number, goal: number, pct: number, met: boolean, pours: number } | null
+  water: { oz: string, ozRaw: number, goal: number, pct: number, met: boolean, pours: number, note: string | null } | null
   /** Sodas per day for the 7 days ending on the shown day, oldest first; null when not shown. */
   sodaDays: Array<{ date: string, n: number }> | null
   /** Write roles get the buttons; read-only viewers only the figures. */

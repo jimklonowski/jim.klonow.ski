@@ -156,7 +156,42 @@
           :ui="{ item: 'text-small' }"
         />
       </UFormField>
-      <div class="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <!-- What the name typed above will be read as, before it is logged (item 78): which
+           meter it lands on, and whose figures it gets. A name the table does not hold is a
+           soda with a typical soda's caffeine unless its words say otherwise — said here, where
+           it can still be renamed or given its label. -->
+      <div
+        v-if="customReading"
+        class="col-span-2 text-meta text-muted space-y-1"
+        data-drink-reading
+      >
+        <p>
+          counts as <span
+            class="text-hi"
+            data-drink-counts-as
+          >{{ customReading.counting.noun }}</span><template v-if="!customReading.counting.soda">
+            — not a soda{{ customReading.counting.water ? '; its ounces count toward water' : ', not water' }}
+          </template>
+        </p>
+        <!-- The label form for whatever drink is named here, logged today or not: the way in to
+             a drink's figures without having to log one first. -->
+        <button
+          type="button"
+          class="hover:text-accent cursor-pointer text-left"
+          :class="customReading.source === 'typical' ? 'text-warn' : ''"
+          :title="customReading.title"
+          data-drink-label-custom
+          :data-drink-source="customReading.source"
+          @click="openLabel({ drink: customDrink, size: customSize || null })"
+        >
+          {{ customReading.figures }}<span
+            class="mx-1.5"
+            :class="customReading.source === 'typical' ? '' : 'text-faint'"
+            aria-hidden="true"
+          >{{ customReading.mark }}</span>{{ customReading.from }}
+        </button>
+      </div>
+      <div class="col-span-2">
         <button
           type="button"
           class="tui-btn tui-btn-accent"
@@ -165,17 +200,32 @@
         >
           {{ addingPlain ? 'LOGGING…' : '+ LOG THIS' }}
         </button>
-        <!-- The label form for whatever drink is named here, logged today or not: the way in to
-             a drink's figures without having to log one first. -->
+      </div>
+
+      <!-- Every label on file (item 78). A label was reachable only from a logged row of its
+           drink, or by typing the drink's exact name above — one entered for a drink not had
+           since could not be found, checked or taken back. -->
+      <div
+        v-if="savedLabels.length"
+        class="col-span-2 pt-2.5 border-t border-line-soft"
+        data-drink-labels
+      >
+        <p class="tui-label mb-1">
+          Your labels · {{ savedLabels.length }}
+        </p>
         <button
-          v-if="customDrink.trim()"
+          v-for="(l, i) in savedLabels"
+          :key="l.key"
           type="button"
-          class="text-meta text-muted hover:text-accent cursor-pointer text-left"
-          :title="customLabelTitle"
-          data-drink-label-custom
-          @click="openLabel({ drink: customDrink, size: customSize || null })"
+          class="w-full flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-1.5 py-1 text-small text-left cursor-pointer hover:text-accent"
+          :class="i % 2 ? 'bg-inset' : ''"
+          :title="`Open the label for ${l.name}`"
+          :data-drink-label-row="l.key"
+          @click="openLabel({ drink: l.name, size: null })"
         >
-          {{ customLabelText }}
+          <span class="text-hi">{{ l.name }}</span>
+          <span class="text-meta text-muted">{{ l.figures }}</span>
+          <span class="ml-auto text-meta text-faint whitespace-nowrap">{{ l.saved }} ✎</span>
         </button>
       </div>
     </div>
@@ -212,25 +262,14 @@
           :title="hydrates(s.drink) ? 'Not counted as a soda; its ounces count toward the water goal' : 'Not counted as a soda'"
         >{{ DRINK_KIND_LABELS[drinkInfo(s.drink).kind] }}</span>
         <span class="ml-auto shrink-0 flex items-baseline gap-3 tap-actions">
-          <!-- The drink's calories and where they come from: "140 kcal ✎" is the owner's own
-               label, "≈ 150 kcal" the built-in table (written from memory). The chip opens the
-               label form, where the can's figures are typed or scanned. -->
-          <template v-if="figuresChip(s)">
-            <button
-              v-if="!readonly"
-              type="button"
-              class="text-meta text-muted hover:text-accent cursor-pointer"
-              :title="figuresTitle(s)"
-              data-drink-label
-              @click="openLabel(s)"
-            >{{ figuresChip(s) }}</button>
-            <span
-              v-else
-              class="text-meta text-muted"
-              :title="figuresTitle(s)"
-              data-drink-label
-            >{{ figuresChip(s) }}</span>
-          </template>
+          <!-- The drink's calories and whose figures they are (JournalDrinkChip): the chip opens
+               the label form, where the can's figures are typed or scanned. -->
+          <JournalDrinkChip
+            :drink="s.drink"
+            :size="s.size"
+            :readonly="readonly"
+            @open="openLabel(s)"
+          />
           <!-- The same drink once more, now (item 74): the second can is a tap on the first. -->
           <button
             v-if="!readonly && s.drink?.trim()"
@@ -291,7 +330,8 @@
 // inline. Writes go through /api/journal/soda and are reflected into the shared journal store.
 import { SODA_SIZES } from '~/data/journal'
 import type { SodaEntry } from '~/data/journal'
-import { DRINK_GROUPS, DRINK_KIND_LABELS, LATE_CAFFEINE_HOUR, drinkFigures, drinkInfo, drinkSource, drinkTotals, hydrates, indexDrinkLabels, isSodaEntry, lateCaffeineMg, sodasOnly } from '#shared/utils/drinks'
+import { DRINK_GROUPS, DRINK_KIND_LABELS, LATE_CAFFEINE_HOUR, drinkChip, drinkCounting, drinkFigures, drinkInfo, drinkSourceText, drinkTotals, hydrates, indexDrinkLabels, isSodaEntry, lateCaffeineMg, sodasOnly } from '#shared/utils/drinks'
+import { fmtOzValue } from '#shared/utils/water'
 import { lastSoda as lastSodaOf, quickAddLabel as quickAddLabelOf } from '#shared/utils/soda'
 import { recentDrinkTitle, recentDrinks, repeatDrinkKey } from '#shared/utils/repeats'
 import { discardTap, flushPending, isNoResponse, isPendingId, keepTap, newTapId } from '~/composables/useQuickLogOutbox'
@@ -344,22 +384,6 @@ const caffeine = computed(() => {
   return t.caffeine_mg > 0 && t.lastCaffeine ? { mg: t.caffeine_mg, last: t.lastCaffeine, late: lateCaffeineMg(todaySodas.value, labels.value) } : null
 })
 
-/** A row's figures chip: null for an unnamed drink, which has no name to keep a label under. */
-function figuresChip(s: SodaEntry): string | null {
-  if (!s.drink?.trim()) return null
-  const mine = drinkSource(s.drink, labels.value) === 'label'
-  const f = drinkFigures(s.drink, s.size, labels.value)
-  if (!f) return mine ? 'label ✎' : 'label →'
-  return mine ? `${f.kcal} kcal ✎` : `≈ ${f.kcal} kcal`
-}
-function figuresTitle(s: SodaEntry): string {
-  const f = drinkFigures(s.drink, s.size, labels.value)
-  const detail = f ? `${f.kcal} kcal · ${f.sugar_g} g sugar · ${f.sodium_mg} mg sodium · ${f.caffeine_mg} mg caffeine — ` : ''
-  return drinkSource(s.drink, labels.value) === 'label'
-    ? `${detail}from your label`
-    : `${detail}from the built-in table, not checked against a label`
-}
-
 // The label form, for the row that was tapped.
 const labelFor = ref<{ drink: string, size: string | null } | null>(null)
 const labelOpen = ref(false)
@@ -386,16 +410,38 @@ function sodaLabel(s: SodaEntry) {
 const customOpen = ref(false)
 const customDrink = ref('')
 const customSize = ref('')
-// The custom form's way in to a drink's label figures: says whose figures are in use now.
-const customLabelText = computed(() => (drinkSource(customDrink.value, labels.value) === 'label' ? 'your label ✎' : 'label figures →'))
-const customLabelTitle = computed(() => {
-  const source = drinkSource(customDrink.value, labels.value)
-  return source === 'label'
-    ? 'Figures come from your label — open to change them'
-    : source === 'table'
-      ? 'Figures come from the built-in table, not checked against a label — enter the can\'s own'
-      : 'Not in the built-in table: typical figures for its kind are used — enter the can\'s own'
+// What the custom form's drink will be read as (shared/utils/drinks.ts): the meter it counts on,
+// its figures at the size chosen, and whose figures those are — which is also the way in to its
+// label. Null until a name is typed.
+const customReading = computed(() => {
+  const chip = drinkChip(customDrink.value, customSize.value, labels.value)
+  if (!chip) return null
+  const f = drinkFigures(customDrink.value, customSize.value, labels.value)
+  const per = f ? null : drinkFigures(customDrink.value, '12oz', labels.value)
+  const shown = f ?? per
+  const approx = chip.source === 'label' ? '' : '≈ '
+  return {
+    counting: drinkCounting(customDrink.value),
+    source: chip.source,
+    mark: chip.mark,
+    // At the size chosen; per 12 oz until one with a volume is.
+    figures: shown ? `${approx}${shown.kcal} kcal · ${shown.caffeine_mg} mg caffeine${f ? '' : ' per 12 oz'}` : '',
+    from: chip.source === 'label'
+      ? 'your label — open to change it'
+      : chip.source === 'table'
+        ? 'built-in table — enter the can\'s own →'
+        : `${drinkSourceText(customDrink.value, labels.value)} — enter the can's own →`,
+    title: chip.title
+  }
 })
+
+// Every label on file, by name, as one line each.
+const savedLabels = computed(() => [...(labelRows.value ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map(l => ({
+  key: l.key,
+  name: l.name,
+  figures: `${fmtOzValue(l.serving_oz)} fl oz · ${l.kcal} kcal · ${l.sugar_g} g sugar · ${l.sodium_mg} mg sodium · ${l.caffeine_mg} mg caffeine`,
+  saved: l.updated_at ? formatDate(l.updated_at.slice(0, 10), 'monthDay') : ''
+})))
 const adding = ref(false)
 /** The drink whose chip or "again" is in flight (repeatDrinkKey); null for the quick-add and the custom form. */
 const addingKey = ref<string | null>(null)

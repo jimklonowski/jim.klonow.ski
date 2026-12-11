@@ -233,6 +233,73 @@ export const DRINK_GROUPS: Array<{ kind: DrinkKind, label: string, names: string
 
 export const DRINK_KIND_LABELS: Record<DrinkKind, string> = Object.fromEntries(DRINK_GROUPS.map(g => [g.kind, g.label])) as Record<DrinkKind, string>
 
+// --- what a drink will be read as, said before it is logged (audit #44 item 78) ---
+// The name alone decides three things nobody could see until the totals moved: whether the drink
+// is on the SODA count, whether its ounces go toward water, and whose figures it gets. A row
+// showed "≈ 150 kcal" for the built-in table and for a kind's typical figures alike — a guess
+// looked exactly like a known drink.
+
+/** The glyph beside a drink's figures: the meal chips' ✎ (the owner's own) and ≡ (a built-in table), and ? for a guess. */
+export const DRINK_SOURCE_MARKS: Record<DrinkSource, string> = { label: '✎', table: '≡', typical: '?' }
+
+const KIND_NOUNS: Record<DrinkKind, string> = { soda: 'soda', sports: 'sports drink', energy: 'energy drink', coffee: 'coffee', tea: 'tea', other: 'other drink' }
+/** What a kind's typical figures are the figures of (KIND_DEFAULTS; "other" is a lemonade's). */
+const KIND_TYPICAL: Record<DrinkKind, string> = { soda: 'a soda', sports: 'a sports drink', energy: 'an energy drink', coffee: 'a coffee', tea: 'an unsweetened tea', other: 'a sweet drink' }
+
+/** Where a drink's figures come from, in words: for a title, a screen reader, and the line under the picker. */
+export function drinkSourceText(name: string | null | undefined, labels?: DrinkLabels | null): string {
+  const source = drinkSource(name, labels)
+  if (source === 'label') return 'your label'
+  if (source === 'table') return 'the built-in table, not checked against a label'
+  return `typical figures for ${KIND_TYPICAL[builtInInfo(drinkKey(name)).kind]} (a guess)`
+}
+
+/** What a name counts as on the two meters. */
+export interface DrinkCounting {
+  kind: DrinkKind
+  /** "soda", "sports drink", "tea" … */
+  noun: string
+  /** On the SODA count. */
+  soda: boolean
+  /** Its ounces go toward the water goal. */
+  water: boolean
+  /** "soda" · "sports drink — not a soda; its ounces count toward water" · "coffee — not a soda, not water" */
+  text: string
+}
+
+export function drinkCounting(name: string | null | undefined): DrinkCounting {
+  const kind = builtInInfo(drinkKey(name)).kind
+  const noun = KIND_NOUNS[kind]
+  const soda = kind === 'soda'
+  const water = hydrates(name)
+  const text = soda ? noun : water ? `${noun} — not a soda; its ounces count toward water` : `${noun} — not a soda, not water`
+  return { kind, noun, soda, water, text }
+}
+
+/** A drink's figures as a chip: what to print, the glyph for its source, and the whole of it in words. */
+export interface DrinkChip {
+  source: DrinkSource
+  /** "140 kcal" off a label, "≈ 150 kcal" otherwise; null when the size carries no volume. */
+  figures: string | null
+  mark: string
+  /** "140 kcal · 38 g sugar · 40 mg sodium · 0 mg caffeine — from your label" */
+  title: string
+}
+
+/** Null for an unnamed drink: it has no name to keep a label under. */
+export function drinkChip(drink: string | null | undefined, size: string | null | undefined, labels?: DrinkLabels | null): DrinkChip | null {
+  if (!drinkKey(drink)) return null
+  const source = drinkSource(drink, labels)
+  const f = drinkFigures(drink, size, labels)
+  const from = `from ${drinkSourceText(drink, labels)}`
+  return {
+    source,
+    figures: f ? `${source === 'label' ? '' : '≈ '}${f.kcal} kcal` : null,
+    mark: DRINK_SOURCE_MARKS[source],
+    title: f ? `${f.kcal} kcal · ${f.sugar_g} g sugar · ${f.sodium_mg} mg sodium · ${f.caffeine_mg} mg caffeine — ${from}` : `no figures at this size — ${from}`
+  }
+}
+
 /** A logged drink as these helpers read it. */
 export interface DrinkLike {
   time?: string | null
@@ -319,11 +386,46 @@ export function drinkTotals(list: readonly DrinkLike[] | null | undefined, label
   return t
 }
 
-/** A day's water: the logged pours plus the sports drinks' ounces. */
-export function hydrationOz(day: { water?: Array<{ oz?: number | null }> | null, sodas?: readonly DrinkLike[] | null } | null | undefined): number {
+/** The part of a day these read: its pours and its drink list. */
+type HydrationDay = { water?: Array<{ oz?: number | null }> | null, sodas?: readonly DrinkLike[] | null } | null | undefined
+
+/** A day's water: the logged pours plus the ounces of the drinks that count toward the goal. */
+export function hydrationOz(day: HydrationDay): number {
+  return hydrationParts(day).totalOz
+}
+
+/**
+ * The same total with its two halves apart. A water figure that includes a Gatorade read as
+ * pours alone everywhere it was shown — "44 oz" over two 12 oz cups — and nothing on the screen
+ * said where the other 20 came from (audit #44 item 78).
+ */
+export interface HydrationParts {
+  /** Ounces poured as water. */
+  pouredOz: number
+  /** Ounces of the logged drinks that count toward the goal (hydrates). */
+  drinkOz: number
+  totalOz: number
+  /** What those drinks are — "sports drink", "unsweetened tea", "sports drink and tea" — or null with none. */
+  drinkWord: string | null
+}
+
+export function hydrationParts(day: HydrationDay): HydrationParts {
   let oz = 0
   for (const w of day?.water ?? []) if (typeof w.oz === 'number' && Number.isFinite(w.oz)) oz += w.oz
-  return Math.round((oz + drinkTotals(day?.sodas).hydratingOz) * 10) / 10
+  const drinkOz = drinkTotals(day?.sodas).hydratingOz
+  const kinds = new Set<DrinkKind>()
+  for (const e of day?.sodas ?? []) if (hydrates(e.drink) && sodaOunces(e.size) != null) kinds.add(builtInInfo(drinkKey(e.drink)).kind)
+  const drinkWord = !kinds.size ? null : kinds.size > 1 ? 'sports drink and tea' : kinds.has('tea') ? 'unsweetened tea' : 'sports drink'
+  return { pouredOz: Math.round(oz * 10) / 10, drinkOz, totalOz: Math.round((oz + drinkOz) * 10) / 10, drinkWord }
+}
+
+/**
+ * The drinks' share of a water total, as the words beside it: "+20 oz sports drink" after the
+ * pours, "all from sports drink" on a day with no pour, null when no drink counted.
+ */
+export function hydrationDrinkNote(parts: HydrationParts): string | null {
+  if (!(parts.drinkOz > 0) || !parts.drinkWord) return null
+  return parts.pouredOz > 0 ? `+${parts.drinkOz} oz ${parts.drinkWord}` : `all from ${parts.drinkWord}`
 }
 
 /** Caffeine after this hour is the kind that costs sleep (a ~5 h half-life leaves half of it at bedtime). */

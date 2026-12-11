@@ -64,11 +64,26 @@
         :style="{ width: `${Math.round(progress * 100)}%` }"
       />
     </div>
+    <!-- The drinks' share is named (item 78): the figure above is the pours plus the day's
+         sports drinks, and read as pours alone until this said so. -->
     <p
-      v-if="todayWater.length"
+      v-if="todayWater.length || drinkNote"
       class="mt-1 text-micro text-muted"
+      data-water-caption
     >
-      {{ todayWater.length }} pour{{ todayWater.length === 1 ? '' : 's' }} · last {{ lastPour?.time || '—' }}
+      <template v-if="todayWater.length">
+        {{ todayWater.length }} pour{{ todayWater.length === 1 ? '' : 's' }} · last {{ lastPour?.time || '—' }}
+      </template>
+      <template v-if="drinkNote">
+        <template v-if="todayWater.length">
+          ·
+        </template>
+        <span
+          class="text-dim"
+          title="Logged in the drink list; its ounces count toward the water goal"
+          data-water-drinks
+        >{{ drinkNote }}</span>
+      </template>
       <template v-if="metGoal">
         · <span class="text-accent">goal met</span>
       </template>
@@ -213,7 +228,7 @@
 // through /api/journal/water and are reflected into the shared journal store, so the entry form,
 // the ledger and the status line all move with each tap.
 import { WATER_DEFAULT_CUP_OZ, WATER_DEFAULT_GOAL_OZ, WATER_MAX_OZ_PER_ENTRY, fmtOzValue, waterProgress, waterSetting, waterTotals } from '#shared/utils/water'
-import { hydrationOz } from '#shared/utils/drinks'
+import { hydrationDrinkNote, hydrationOz, hydrationParts } from '#shared/utils/drinks'
 import type { WaterEntry } from '~/data/journal'
 import { discardTap, flushPending, isNoResponse, isPendingId, keepTap, newTapId } from '~/composables/useQuickLogOutbox'
 
@@ -240,7 +255,10 @@ const todayWater = computed<WaterEntry[]>(() =>
 )
 // The pours plus the day's sports drinks (shared/utils/drinks.ts hydrationOz): a Gatorade logged
 // in the drink list counts toward the goal.
-const todayOz = computed(() => hydrationOz(entries.value.find(e => e.date === today.value)))
+const todayParts = computed(() => hydrationParts(entries.value.find(e => e.date === today.value)))
+const todayOz = computed(() => todayParts.value.totalOz)
+/** "+20 oz sports drink": the part of the figure that was not poured as water. */
+const drinkNote = computed(() => hydrationDrinkNote(todayParts.value))
 const progress = computed(() => waterProgress(todayOz.value, goalOz.value))
 const metGoal = computed(() => todayOz.value >= goalOz.value)
 const lastPour = computed(() => [...todayWater.value].sort((a, b) => a.time.localeCompare(b.time)).at(-1) ?? null)

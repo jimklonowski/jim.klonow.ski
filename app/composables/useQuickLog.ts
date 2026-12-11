@@ -2,7 +2,7 @@ import type { PeptideEntry, SodaEntry, WaterEntry } from '#shared/types/journal'
 import { EMPTY_DUE_PLAN, duePlan as duePlanOf, type DuePlan } from '#shared/utils/dueDoses'
 import { WATER_DEFAULT_CUP_OZ, WATER_DEFAULT_GOAL_OZ, waterSetting, waterTotals } from '#shared/utils/water'
 import { lastSoda as lastSodaOf, quickAddLabel } from '#shared/utils/soda'
-import { hydrationOz, sodasOnly } from '#shared/utils/drinks'
+import { hydrationDrinkNote, hydrationOz, hydrationParts, sodasOnly } from '#shared/utils/drinks'
 import { patchJournalDay } from '~/utils/journalPatch'
 import { flushPending, isNoResponse, keepTap, newTapId } from '~/composables/useQuickLogOutbox'
 
@@ -54,7 +54,8 @@ export async function useQuickLog() {
   /** Ounces and pours on any day — the home WATER meter reads the day the vitals card is scrubbed to. */
   const waterOn = (date: string) => {
     const entry = entries.value.find(e => e.date === date)
-    return { count: waterTotals(entry?.water).count, oz: hydrationOz(entry) }
+    const parts = hydrationParts(entry)
+    return { count: waterTotals(entry?.water).count, oz: parts.totalOz, note: hydrationDrinkNote(parts) }
   }
 
   // The shared local mirror (app/utils/journalPatch.ts) — the same one the widgets use.

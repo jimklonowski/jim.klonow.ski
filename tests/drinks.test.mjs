@@ -1,7 +1,7 @@
 // The drink catalogue (shared/utils/drinks.ts) — audit #43 items 70 + 71 and the Gatorade gap.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drinkFigures, drinkInfo, drinkTotals, hydrates, hydrationOz, isSodaEntry, lateCaffeineMg, sodasOnly } from '../shared/utils/drinks.ts'
+import { DRINK_GROUPS, DRINK_SOURCE_MARKS, drinkChip, drinkCounting, drinkFigures, drinkInfo, drinkSource, drinkSourceText, drinkTotals, hydrates, hydrationDrinkNote, hydrationOz, hydrationParts, indexDrinkLabels, isSodaEntry, lateCaffeineMg, sodasOnly } from '../shared/utils/drinks.ts'
 import { lastSoda, sodaKcal } from '../shared/utils/soda.ts'
 
 test('what a drink is: the table first, then its words, then a regular soda', () => {
@@ -187,4 +187,73 @@ test('tea is neither a soda nor water, unless its name says unsweetened (Jim, 20
 test('Peace Tea reads its 12 oz can label', () => {
   assert.deepEqual(drinkFigures('Peace Tea', '12oz can'), { oz: 12, kcal: 110, caffeine_mg: 12, sodium_mg: 130, sugar_g: 29 })
   assert.equal(drinkFigures('peach tea', '12oz can').sugar_g, 29)
+})
+
+// ── what a drink is read as, said before it is logged (audit #44 item 78) ────
+
+test('three sources, three marks: the owner\'s label, the built-in table, and a guess', () => {
+  const labels = indexDrinkLabels([{ key: 'dr pepper', name: 'Dr Pepper', serving_oz: 12, kcal: 150, caffeine_mg: 41, sodium_mg: 55, sugar_g: 39 }])
+  assert.equal(new Set(Object.values(DRINK_SOURCE_MARKS)).size, 3, 'no two sources share a mark')
+
+  const mine = drinkChip('Dr Pepper', '20oz bottle', labels)
+  assert.deepEqual([mine.source, mine.figures, mine.mark], ['label', '250 kcal', '✎'], 'a label\'s figures are not approximate')
+  assert.match(mine.title, /^250 kcal · 65 g sugar · 92 mg sodium · 68 mg caffeine — from your label$/)
+
+  const table = drinkChip('Dr Pepper', '20oz bottle')
+  assert.deepEqual([table.source, table.figures, table.mark], ['table', '≈ 250 kcal', '≡'])
+  assert.match(table.title, /built-in table, not checked against a label$/)
+  // A version of a table drink is still the table's.
+  assert.equal(drinkChip('Sprite Zero', '12oz can').source, 'table')
+
+  // The case that was invisible: a name the table does not hold printed the same "≈ 150 kcal".
+  const guess = drinkChip('Some Local Cola', '12oz can')
+  assert.deepEqual([guess.source, guess.figures, guess.mark], ['typical', '≈ 150 kcal', '?'])
+  assert.match(guess.title, /35 mg caffeine — from typical figures for a soda \(a guess\)$/)
+  assert.match(drinkSourceText('Liquid IV'), /^typical figures for a sports drink \(a guess\)$/)
+  assert.match(drinkSourceText('Rockstar energy'), /an energy drink/)
+
+  // A size with no volume has no figures to print; an unnamed drink has no label to keep.
+  const unsized = drinkChip('Coke', 'large')
+  assert.equal(unsized.figures, null)
+  assert.match(unsized.title, /^no figures at this size/)
+  assert.equal(drinkChip('', '12oz can'), null)
+  assert.equal(drinkChip('   ', null), null)
+  // Every chip agrees with drinkSource, for every drink the picker offers.
+  for (const name of DRINK_GROUPS.flatMap(g => g.names)) assert.equal(drinkChip(name, '12oz can').source, drinkSource(name), name)
+})
+
+test('"counts as" says which meter a name lands on, and agrees with the meters', () => {
+  assert.deepEqual(drinkCounting('Sunkist'), { kind: 'soda', noun: 'soda', soda: true, water: false, text: 'soda' })
+  assert.equal(drinkCounting('').text, 'soda', 'an unnamed drink is a soda')
+  assert.equal(drinkCounting('Gatorade Zero').text, 'sports drink — not a soda; its ounces count toward water')
+  assert.equal(drinkCounting('Peach Tea').text, 'tea — not a soda, not water')
+  assert.equal(drinkCounting('Unsweetened Iced Tea').text, 'tea — not a soda; its ounces count toward water')
+  assert.equal(drinkCounting('Cold Brew').text, 'coffee — not a soda, not water')
+  assert.equal(drinkCounting('Apple juice').noun, 'other drink')
+  // The words can never disagree with what is counted.
+  for (const name of [...DRINK_GROUPS.flatMap(g => g.names), 'Sunkist', 'Liquid IV', 'unsweet tea', 'Monster Ultra', 'oat latte', '']) {
+    const c = drinkCounting(name)
+    assert.equal(c.soda, isSodaEntry({ drink: name }), name)
+    assert.equal(c.water, hydrates(name), name)
+    assert.equal(c.soda && c.water, false, name)
+  }
+})
+
+test('a water total names the ounces that were not poured', () => {
+  const day = { water: [{ oz: 12 }, { oz: 12 }, { oz: null }], sodas: [{ drink: 'Gatorade', size: '20oz bottle' }, { drink: 'Dr Pepper', size: '12oz can' }] }
+  const parts = hydrationParts(day)
+  assert.deepEqual(parts, { pouredOz: 24, drinkOz: 20, totalOz: 44, drinkWord: 'sports drink' })
+  assert.equal(hydrationDrinkNote(parts), '+20 oz sports drink')
+  assert.equal(parts.totalOz, hydrationOz(day), 'the same total every meter already shows')
+
+  // No pour at all: the whole figure is the drink's.
+  assert.equal(hydrationDrinkNote(hydrationParts({ sodas: [{ drink: 'Unsweet tea', size: '16oz' }] })), 'all from unsweetened tea')
+  assert.equal(hydrationParts({ water: [{ oz: 8 }], sodas: [{ drink: 'Powerade', size: '20oz bottle' }, { drink: 'Unsweetened Iced Tea', size: '16oz' }] }).drinkWord, 'sports drink and tea')
+  // Nothing to name: pours alone, a soda, a sweet tea, a sports drink whose size has no volume.
+  for (const none of [null, {}, { water: [{ oz: 8 }] }, { water: [{ oz: 8 }], sodas: [{ drink: 'Coke', size: '12oz can' }, { drink: 'Peach Tea', size: '12oz can' }, { drink: 'Gatorade', size: 'large' }] }]) {
+    assert.equal(hydrationDrinkNote(hydrationParts(none)), null, JSON.stringify(none))
+    assert.equal(hydrationParts(none).totalOz, hydrationOz(none))
+  }
+  // Tenths survive in each half.
+  assert.deepEqual(hydrationParts({ water: [{ oz: 8.5 }, { oz: 8.25 }], sodas: [{ drink: 'Gatorade', size: '16.9oz bottle' }] }), { pouredOz: 16.8, drinkOz: 16.9, totalOz: 33.7, drinkWord: 'sports drink' })
 })

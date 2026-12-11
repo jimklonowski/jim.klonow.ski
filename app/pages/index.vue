@@ -521,7 +521,11 @@ const shownNutrition = computed(() => isToday.value ? todayNutrition.value : day
 // journal list straight off the overview.
 const entryOn = (date: string) => entries.value.find(e => e.date === date)
 // Sodas alone on the meter; the day's sports drinks add their ounces to the water (drinks.ts).
-const waterOn = (date: string) => quickLog ? quickLog.waterOn(date) : { count: waterTotals(entryOn(date)?.water).count, oz: hydrationOz(entryOn(date)) }
+const waterOn = (date: string) => {
+  if (quickLog) return quickLog.waterOn(date)
+  const parts = hydrationParts(entryOn(date))
+  return { count: waterTotals(entryOn(date)?.water).count, oz: parts.totalOz, note: hydrationDrinkNote(parts) }
+}
 const sodasOn = (date: string) => quickLog ? quickLog.sodasOn(date) : sodasOnly(entryOn(date)?.sodas).length
 /**
  * The WATER meter: the shown day's pours against the profile's CURRENT goal (goal changes aren't
@@ -529,7 +533,7 @@ const sodasOn = (date: string) => quickLog ? quickLog.sodasOn(date) : sodasOnly(
  */
 const water = computed(() => {
   if (!isFullAccess.value) return null
-  const { oz: ozRaw, count: pours } = waterOn(asOf.value)
+  const { oz: ozRaw, count: pours, note } = waterOn(asOf.value)
   const goal = quickLog?.goalOz.value ?? waterSetting(profile?.data.value, 'water_goal_oz', WATER_DEFAULT_GOAL_OZ)
   // Met is the ounces against the goal, never the rounded percent: 99.5 oz of 100 rounded to
   // "100 %" and lit the meter as met half an ounce short (audit #44 item 13). Short of the goal
@@ -537,7 +541,7 @@ const water = computed(() => {
   const met = goal > 0 && ozRaw >= goal
   const rounded = goal > 0 ? Math.round((ozRaw / goal) * 100) : 0
   const pct = met ? rounded : Math.min(99, rounded)
-  return { oz: fmtOzValue(ozRaw), ozRaw, goal, pct, met, pours }
+  return { oz: fmtOzValue(ozRaw), ozRaw, goal, pct, met, pours, note }
 })
 /** The SODA meter's week: sodas per day for the 7 days ending on the shown day, oldest first. */
 const sodaDays = computed(() => {
