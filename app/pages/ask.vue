@@ -438,10 +438,11 @@ function openFromHistory(id: number) {
 }
 
 const { run: runDelete } = useSaveAction(async (thread: AskThreadSummary) => {
-  await $fetch('/api/ai/threads/delete', { method: 'POST', body: { id: thread.id } })
+  const res = await $fetch('/api/ai/threads/delete', { method: 'POST', body: { id: thread.id } })
   if (threadId.value === thread.id) newConversation()
   await refreshThreads()
-}, { error: 'Could not delete the conversation' })
+  return res
+}, { success: 'Conversation deleted', error: 'Could not delete the conversation', undo: () => refreshThreads() })
 
 function deleteThread(thread: AskThreadSummary) {
   if (window.confirm(`Delete "${thread.title}"?`)) runDelete(thread)

@@ -861,9 +861,10 @@ async function confirmDeleteGoal(g: MarkerGoal) {
   await deleteGoal(g)
 }
 const { run: deleteGoal } = useSaveAction(async (g: MarkerGoal) => {
-  await $fetch('/api/journal/goals/delete', { method: 'POST', body: { id: g.id } })
+  const res = await $fetch('/api/journal/goals/delete', { method: 'POST', body: { id: g.id } })
   await refreshGoals()
-}, { success: () => 'Goal deleted' })
+  return res
+}, { success: () => 'Goal deleted', undo: () => refreshGoals() })
 
 const nextCheckpointLabel = computed(() => {
   if (tentativeStart.value) return 'baseline draw · before you start'

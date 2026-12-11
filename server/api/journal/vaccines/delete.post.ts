@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
   requireOwner(event)
 
   const { id } = await readValidatedJson(event, zIdOnly)
-  await auditedDelete(event, 'vaccinations', id, before => `${before.date} ${before.vaccine}`)
+  const { undo } = await auditedDelete(event, 'vaccinations', id, before => `${before.date} ${before.vaccine}`)
 
-  return { ok: true }
+  return { ok: true, undo }
 })

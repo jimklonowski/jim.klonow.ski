@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
   requireWriteAccess(event)
 
   const { id } = await readValidatedJson(event, zIdOnly)
-  await auditedDelete(event, 'vials', id, before => `${before.compound} ${before.vial_amount} ${before.vial_unit}`)
+  const { undo } = await auditedDelete(event, 'vials', id, before => `${before.compound} ${before.vial_amount} ${before.vial_unit}`)
 
-  return { ok: true }
+  return { ok: true, undo }
 })

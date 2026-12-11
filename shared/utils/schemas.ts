@@ -214,6 +214,9 @@ export const zMealCorrect = z.object({
   from: zClippedText(300)
 })
 
+/** Takes back a hand entry for a meal ("REMOVE MY FIGURES"): the stored row's own key. */
+export const zMealRemove = z.object({ key: z.string().min(1).max(600) })
+
 // The owner's label figures for a drink (drink_labels): all four figures are required — a label
 // prints them all, and a caffeine-free drink is a typed 0, not a blank.
 export const zDrinkLabelSave = z.object({

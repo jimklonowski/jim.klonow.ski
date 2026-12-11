@@ -692,7 +692,8 @@ async function confirmDelete(p: Phlebotomy) {
 }
 
 const { run: deletePhlebotomy } = useSaveAction(async (p: Phlebotomy) => {
-  await $fetch('/api/labs/phlebotomies/delete', { method: 'POST', body: { id: p.id } })
+  const res = await $fetch('/api/labs/phlebotomies/delete', { method: 'POST', body: { id: p.id } })
   await refreshPhlebs()
-}, { success: () => 'Phlebotomy deleted' })
+  return res
+}, { success: () => 'Phlebotomy deleted', undo: () => refreshPhlebs() })
 </script>

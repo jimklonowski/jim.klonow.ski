@@ -453,10 +453,16 @@ const { run: save, pending: saving } = useSaveAction(async () => {
 }, { success: 'Saved', error: 'Save failed' })
 
 const { run: remove } = useSaveAction(async (kind: ContextKind, id: number) => {
-  await $fetch('/api/context/delete', { method: 'POST', body: { kind, id } })
+  const res = await $fetch('/api/context/delete', { method: 'POST', body: { kind, id } })
+  await reloadContext()
+  return res
+}, { success: 'Deleted', error: 'Delete failed', undo: () => reloadContext() })
+
+/** The notes, and the two lists that carry them onto /labs. */
+async function reloadContext() {
   await refresh()
   await Promise.all([refreshNuxtData('labs'), refreshNuxtData('lab-notes')])
-}, { success: 'Deleted — it can be put back from DATA', error: 'Delete failed' })
+}
 
 async function confirmDelete(kind: ContextKind, id: number, what: string) {
   if (!confirm(`Delete ${what}? The prompts stop reading it at once.`)) return

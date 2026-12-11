@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import type { AuditEntry } from '#shared/types/audit'
-import { restoreUpsertSql } from '#shared/utils/auditRestore'
+import { restoreUpdateSql, restoreUpsertSql } from '#shared/utils/auditRestore'
 // Explicit, not auto-imported: tests/auditKeys.test.mjs runs restoreAudit under plain node.
 import { isForeignKeyError } from './db'
 
@@ -110,17 +110,35 @@ interface AuditWrite {
 
 /**
  * Logs a write that has just happened. `before` is what auditBefore returned; the action follows
- * from it (no before = create) unless `deleted` says the row is gone.
+ * from it (no before = create) unless `deleted` says the row is gone. Returns the entry's id —
+ * what a delete hands back so its toast can offer Undo — or null when nothing was logged.
  */
-export async function recordAudit(event: H3Event, entry: AuditWrite): Promise<void> {
+export async function recordAudit(event: H3Event, entry: AuditWrite): Promise<number | null> {
   const stmt = auditStatement(event, entry)
-  if (!stmt) return
+  if (!stmt) return null
   try {
-    await stmt.run()
+    return auditIdOf(await stmt.run())
   }
   catch (err) {
     logError('audit', `could not record write on ${entry.table} ${entry.key}`, err)
+    return null
   }
+}
+
+/** The id of the audit_log row an INSERT just wrote, from its D1 result; null when it has none. */
+export function auditIdOf(result: { meta?: { last_row_id?: number } } | null | undefined): number | null {
+  const id = result?.meta?.last_row_id
+  return typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null
+}
+
+/**
+ * What a delete endpoint returns as `undo`: the history entries it wrote, in the order a restore
+ * must take them (a parent before its children). Empty for a session that is not audited (the
+ * demo sandbox) or when the log entry could not be written — then there is nothing to undo from,
+ * and the page shows the plain toast.
+ */
+export function undoIds(...ids: Array<number | null | undefined>): number[] {
+  return ids.filter((id): id is number => typeof id === 'number')
 }
 
 /**
@@ -142,16 +160,29 @@ export function auditStatement(event: H3Event, entry: AuditWrite): D1PreparedSta
  * from (audit #43 item 44). Here the before-image is read directly (a failed owner read throws,
  * never nulls), a missing row is a 404 before anything is written, and the delete and its log
  * entry ride one db.batch: both land or neither does. `extra` statements (a child table's
- * cleanup) join the same batch. Returns the row as it was.
+ * cleanup) join the same batch. Returns the row as it was, and `undo`: the log entry's id for
+ * the page's Undo (audit #44 item 77), empty when the session is not audited.
+ *
+ * `also` names the writes the delete makes to OTHER rows through a foreign key — a cycle's goals
+ * lose their `cycle_id` (ON DELETE SET NULL) — as the caller read those rows just before. Each is
+ * logged in the same batch, and its entry follows the row's own in `undo`, so the Undo puts the
+ * row back and then the links to it. `undo` is all of them or none: a cycle back without the
+ * goals that gated it is not the cycle that was deleted.
  */
-export async function auditedDelete(event: H3Event, table: AuditTable, key: string | number, summary: (before: Row) => string, extra: D1PreparedStatement[] = []): Promise<Row> {
+export async function auditedDelete(event: H3Event, table: AuditTable, key: string | number, summary: (before: Row) => string, extra: D1PreparedStatement[] = [], also?: (before: Row) => AuditWrite[]): Promise<{ before: Row, undo: number[] }> {
   const db = getDb(event)
   const before = await currentRow(db, table, key)
   if (!before) throw createError({ statusCode: 404, message: 'Not found' })
   const del = db.prepare(`DELETE FROM ${table} WHERE ${AUDIT_KEYS[table]} = ?1`).bind(key)
   const audit = auditStatement(event, { table, key, before, deleted: true, summary: summary(before) })
-  await db.batch(audit ? [...extra, del, audit] : [...extra, del])
-  return before
+  if (!audit) {
+    await db.batch([...extra, del])
+    return { before, undo: [] }
+  }
+  const linked = (also?.(before) ?? []).map(entry => auditStatement(event, entry)).filter(stmt => stmt != null)
+  const results = await db.batch([...extra, del, audit, ...linked])
+  const ids = results.slice(extra.length + 1).map(auditIdOf)
+  return { before, undo: ids.every(id => id != null) ? undoIds(...ids) : [] }
 }
 
 /** The key a column-scoped before-image names its columns under. Not a column of any table, so a restore skips it. */
@@ -325,7 +356,10 @@ export async function restoreAudit(db: D1Database, id: number, photos: R2Bucket)
     // An upsert, never INSERT OR REPLACE: REPLACE deletes the row first, and that delete cascades
     // to its children (audit #43 item 1 — a protocol item's versions). `messages` is a thread's
     // before-image extra, not a column, and `cols` already excludes it.
-    write = db.prepare(restoreUpsertSql(table, keyCol, cols)).bind(...cols.map(c => target[c] ?? null))
+    // A column-scoped image over a row that is still there is an UPDATE of those columns: the
+    // upsert's INSERT half would have to satisfy every NOT NULL column with an image holding two.
+    const inPlace = now && Array.isArray(target[AUDIT_SCOPE_KEY]) ? restoreUpdateSql(table, keyCol, cols) : null
+    write = db.prepare(inPlace ?? restoreUpsertSql(table, keyCol, cols)).bind(...cols.map(c => target[c] ?? null))
   }
 
   // One transaction: the row change, the log of what it replaced, and the entry marked done.
@@ -349,6 +383,10 @@ export async function restoreAudit(db: D1Database, id: number, photos: R2Bucket)
     // A version whose protocol item is gone: the batch rolled back, nothing changed.
     if (isForeignKeyError(err)) {
       throw createError({ statusCode: 409, message: 'Can\'t restore: the row it belongs to is gone — restore that first' })
+    }
+    // A column-scoped image whose row has since been deleted: a few columns cannot re-create it.
+    if (target && !now && /NOT NULL constraint failed/i.test(err instanceof Error ? err.message : String(err))) {
+      throw createError({ statusCode: 409, message: 'Can\'t restore: the row it changed is gone — restore that first' })
     }
     throw err
   }

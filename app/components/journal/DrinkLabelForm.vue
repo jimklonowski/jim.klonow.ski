@@ -195,7 +195,8 @@ const open = defineModel<boolean>('open', { default: false })
 
 const toast = useToast()
 const { isOwner } = await useAuth()
-const { data: labelRows } = useDrinkLabels()
+const { data: labelRows, refresh: refreshLabels } = useDrinkLabels()
+const undoToast = useUndoToast()
 const labels = computed(() => indexDrinkLabels(labelRows.value))
 const existing = computed(() => labels.value.get(drinkKey(props.drink)) ?? null)
 const source = computed(() => drinkSource(props.drink, labels.value))
@@ -292,10 +293,10 @@ async function removeLabel() {
   if (!l) return
   saving.value = true
   try {
-    await $fetch('/api/journal/drinks/label-delete', { method: 'POST', body: { name: l.name } })
+    const res = await $fetch('/api/journal/drinks/label-delete', { method: 'POST', body: { name: l.name } })
     setRows((labelRows.value ?? []).filter(r => r.key !== l.key))
     open.value = false
-    toast.add({ title: 'Label removed', description: `${props.drink} is back on the built-in table.`, color: 'success', icon: 'i-lucide-check' })
+    undoToast.deleted({ title: 'Label removed', description: `${props.drink} is back on the built-in table.` }, readUndoIds(res), () => refreshLabels())
   }
   catch (err) {
     toast.add({ title: 'Could not remove the label', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })

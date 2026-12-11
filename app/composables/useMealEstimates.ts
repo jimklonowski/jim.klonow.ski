@@ -71,5 +71,15 @@ export async function useMealEstimates() {
     if (row) merge([row])
   }
 
-  return { data, refresh, error, index, inFlight, lookup, isPending, estimate, correct }
+  /**
+   * Takes back a hand entry ("REMOVE MY FIGURES"): the row goes, and the meal reads from the
+   * library or has no figures. Returns the history entries to undo it from.
+   */
+  async function removeFigures(key: string): Promise<number[]> {
+    const res = await $fetch('/api/journal/meals/remove', { method: 'POST', body: { key } })
+    data.value = (data.value ?? []).filter(r => r.key !== key)
+    return readUndoIds(res)
+  }
+
+  return { data, refresh, error, index, inFlight, lookup, isPending, estimate, correct, removeFigures }
 }

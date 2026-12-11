@@ -12,8 +12,8 @@ export default defineEventHandler(async (event) => {
   if (body.version_id != null) {
     const before = await auditBefore(event, 'protocol_versions', body.version_id)
     await db.prepare('DELETE FROM protocol_versions WHERE id = ?1').bind(body.version_id).run()
-    if (before) await recordAudit(event, { table: 'protocol_versions', key: body.version_id, before, deleted: true, summary: `version ${before.dose_label ?? ''} from ${before.from_date ?? 'the start'}`.replace(/\s+/g, ' ') })
-    return { ok: true }
+    const logged = before ? await recordAudit(event, { table: 'protocol_versions', key: body.version_id, before, deleted: true, summary: `version ${before.dose_label ?? ''} from ${before.from_date ?? 'the start'}`.replace(/\s+/g, ' ') }) : null
+    return { ok: true, undo: undoIds(logged) }
   }
 
   const itemId = body.item_id!
@@ -28,10 +28,15 @@ export default defineEventHandler(async (event) => {
     db.prepare('DELETE FROM protocol_items WHERE id = ?1').bind(itemId)
   ])
   const name = (before?.name as string | undefined) ?? `item ${itemId}`
+  const versionLogs: Array<number | null> = []
   for (const [i, id] of versionIds.entries()) {
     const vb = versionBefores[i]
-    if (vb) await recordAudit(event, { table: 'protocol_versions', key: id, before: vb, deleted: true, summary: `${name}: version from ${vb.from_date ?? 'the start'}` })
+    if (vb) versionLogs.push(await recordAudit(event, { table: 'protocol_versions', key: id, before: vb, deleted: true, summary: `${name}: version from ${vb.from_date ?? 'the start'}` }))
   }
-  if (before) await recordAudit(event, { table: 'protocol_items', key: itemId, before, deleted: true, summary: name })
-  return { ok: true }
+  const itemLog = before ? await recordAudit(event, { table: 'protocol_items', key: itemId, before, deleted: true, summary: name }) : null
+  // Undo order: the item first, then its versions (a version cannot go back before its item).
+  // Only when every entry was written — an item put back without some of its versions would be a
+  // different schedule from the one deleted, and the page would call that "restored".
+  const whole = itemLog != null && versionLogs.length === versionIds.length && versionLogs.every(id => id != null)
+  return { ok: true, undo: whole ? undoIds(itemLog, ...versionLogs) : [] }
 })

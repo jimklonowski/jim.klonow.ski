@@ -601,9 +601,10 @@ function statusChip(s: PlannedDrawState): { text: string, class: string } {
 }
 
 const { run: deletePlan } = useSaveAction(async (plan: PlannedDraw) => {
-  await $fetch('/api/labs/planned/delete', { method: 'POST', body: { id: plan.id } })
+  const res = await $fetch('/api/labs/planned/delete', { method: 'POST', body: { id: plan.id } })
   emit('refresh')
-}, { success: 'Plan deleted', error: 'Delete failed' })
+  return res
+}, { success: 'Plan deleted', error: 'Delete failed', undo: () => emit('refresh') })
 
 async function confirmDelete(plan: PlannedDraw) {
   if (!confirm(`Delete the draw planned for ${formatDate(plan.date)}?`)) return

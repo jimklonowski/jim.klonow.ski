@@ -5,6 +5,6 @@ import { zIdOnly } from '#shared/utils/schemas'
 export default defineEventHandler(async (event) => {
   requireWriteAccess(event)
   const { id } = await readValidatedJson(event, zIdOnly)
-  await auditedDelete(event, 'pgx_notes', id, before => `${before.gene} note`)
-  return { ok: true }
+  const { undo } = await auditedDelete(event, 'pgx_notes', id, before => `${before.gene} note`)
+  return { ok: true, undo }
 })

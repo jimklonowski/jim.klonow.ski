@@ -295,7 +295,21 @@
             pairs with it ("did you mean") — and is never re-estimated. A regular worth keeping in
             code with its source goes in shared/utils/mealLibrary.ts.
           </p>
-          <div class="flex justify-end gap-2 pt-1">
+          <div class="flex flex-wrap justify-end gap-2 pt-1">
+            <!-- A hand entry can be taken back, not only overwritten (item 77): the meal then
+                 reads from the library, or has no figures. Only for figures that ARE a hand
+                 entry of this exact meal — never a sum of parts, the library, or a model row. -->
+            <button
+              v-if="removable"
+              type="button"
+              class="tui-btn mr-auto disabled:opacity-50"
+              :disabled="saving || removing"
+              :title="removeTitle"
+              data-remove-figures
+              @click="removeMine"
+            >
+              {{ removing ? 'REMOVING…' : 'REMOVE MY FIGURES' }}
+            </button>
             <button
               type="button"
               class="tui-btn"
@@ -323,7 +337,7 @@
 // close match that has them ("did you mean …?", emitting `replace` with that spelling), and for
 // the owner the two ways in: enter the figures by hand (the preferred path), or ask the model
 // for this one meal.
-import { fmtKcal, fmtMacros, isLabelFigure, knownMeals, mealParts, suggestMeal } from '#shared/utils/nutrition'
+import { fmtKcal, fmtMacros, indexEstimates, isLabelFigure, knownMeals, lookupEstimate, mealParts, suggestMeal } from '#shared/utils/nutrition'
 import { normalizeBarcode, type OffFigures } from '#shared/utils/openFoodFacts'
 import { MANUAL_ASSUMPTIONS } from '#shared/utils/mealEstimateSql'
 
@@ -338,7 +352,8 @@ const emit = defineEmits<{
 const toast = useToast()
 const { isOwner, canEdit } = await useAuth()
 const { data: entries } = await useJournalEntries()
-const { index, lookup, isPending, estimate: requestEstimate, correct } = await useMealEstimates()
+const { data: estimatesData, index, lookup, isPending, estimate: requestEstimate, correct, removeFigures, refresh: refreshEstimates } = await useMealEstimates()
+const undoToast = useUndoToast()
 
 const estimate = computed(() => lookup(props.text))
 // A plus-joined text whose parts don't all have figures: shown part by part (shared/utils/
@@ -488,6 +503,51 @@ const draftValid = computed(() =>
   // The two optional figures: blank, or a non-negative number.
   && [draft.sodium_mg, draft.fiber_g].every(v => v === '' || (typeof v === 'number' && Number.isFinite(v) && v >= 0))
 )
+
+// --- REMOVE MY FIGURES (item 77) ---
+/** The hand entry the form is showing, when it is one: a stored row, not a sum and not the library. */
+const mine = computed(() => {
+  const e = formText.value ? lookup(formText.value) : null
+  return e && e.source === 'manual' && !e.parts ? e : null
+})
+const removable = computed(() => mine.value != null)
+/**
+ * What the meal will read once the hand entry is gone, as a clause — "540 kcal from the meal
+ * library", "≈ 610 kcal summed from its parts" — or null when nothing else knows it. Looked up
+ * in the same index with that one row left out.
+ */
+const readsWithout = computed(() => {
+  const key = mine.value?.key
+  if (!key) return null
+  const e = lookupEstimate(indexEstimates((estimatesData.value ?? []).filter(r => r.key !== key)), formText.value)
+  if (!e) return null
+  return `${isLabelFigure(e) ? '' : '≈ '}${fmtKcal(e.kcal)} kcal ${e.parts ? 'summed from its parts' : e.source === 'library' ? 'from the meal library' : 'from the figures saved under another spelling'}`
+})
+const removeTitle = computed(() => (readsWithout.value
+  ? `Takes back your figures — the meal then reads ${readsWithout.value}`
+  : 'Takes back your figures — the meal then has none until you enter them or ask for an estimate'))
+const removing = ref(false)
+
+async function removeMine() {
+  const row = mine.value
+  if (!row || removing.value) return
+  removing.value = true
+  const fallback = readsWithout.value
+  try {
+    const ids = await removeFigures(row.key)
+    formOpen.value = false
+    undoToast.deleted({
+      title: 'Your figures removed',
+      description: fallback ? `"${row.text}" now reads ${fallback}.` : `"${row.text}" has no figures now.`
+    }, ids, () => refreshEstimates())
+  }
+  catch (err) {
+    toast.add({ title: 'Could not remove the figures', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
+  }
+  finally {
+    removing.value = false
+  }
+}
 
 async function saveFigures() {
   if (!formText.value || !draftValid.value) return

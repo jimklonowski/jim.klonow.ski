@@ -7,11 +7,11 @@ import { zContextDelete } from '#shared/utils/schemas'
 export default defineEventHandler(async (event) => {
   requireOwner(event)
   const { kind, id } = await readValidatedJson(event, zContextDelete)
-  await auditedDelete(event, CONTEXT_TABLES[kind], id, before =>
+  const { undo } = await auditedDelete(event, CONTEXT_TABLES[kind], id, before =>
     kind === 'event'
       ? `dated note ${before.from_date}`
       : kind === 'goal'
         ? `goal stated ${before.from_date}`
         : `reading note ${before.marker} ${before.date}`)
-  return { ok: true }
+  return { ok: true, undo }
 })

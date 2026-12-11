@@ -27,6 +27,6 @@ export default defineEventHandler(async (event) => {
     deleted: true,
     summary: `ask: ${String(thread.title).slice(0, 80)} (${(messages ?? []).length} turns)`
   })
-  await db.batch(audit ? [...del, audit] : del)
-  return { ok: true }
+  const results = await db.batch(audit ? [...del, audit] : del)
+  return { ok: true, undo: audit ? undoIds(auditIdOf(results.at(-1))) : [] }
 })

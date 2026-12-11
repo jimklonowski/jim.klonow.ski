@@ -441,9 +441,10 @@ const { run: saveVaccination, pending: saving } = useSaveAction(async () => {
 }, { success: () => form.id ? 'Shot updated' : 'Shot logged' })
 
 const { run: deleteVaccination } = useSaveAction(async (v: Vaccination) => {
-  await $fetch('/api/journal/vaccines/delete', { method: 'POST', body: { id: v.id } })
+  const res = await $fetch('/api/journal/vaccines/delete', { method: 'POST', body: { id: v.id } })
   await refresh()
-}, { success: 'Deleted', error: 'Delete failed' })
+  return res
+}, { success: 'Deleted', error: 'Delete failed', undo: () => refresh() })
 
 async function confirmDelete(v: Vaccination) {
   if (!confirm(`Delete ${v.vaccine} on ${formatDate(v.date)}?`)) return

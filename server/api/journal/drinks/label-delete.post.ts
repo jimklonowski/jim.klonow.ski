@@ -6,6 +6,6 @@ import { drinkKey } from '#shared/utils/drinks'
 export default defineEventHandler(async (event) => {
   requireWriteAccess(event)
   const { name } = await readValidatedJson(event, zDrinkLabelDelete)
-  await auditedDelete(event, 'drink_labels', drinkKey(name), before => `label for ${before.name}`)
-  return { ok: true }
+  const { undo } = await auditedDelete(event, 'drink_labels', drinkKey(name), before => `label for ${before.name}`)
+  return { ok: true, undo }
 })

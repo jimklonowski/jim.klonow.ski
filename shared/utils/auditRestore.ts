@@ -16,3 +16,18 @@ export function restoreUpsertSql(table: string, keyCol: string, cols: readonly s
   const onConflict = sets.length ? `DO UPDATE SET ${sets.join(', ')}` : 'DO NOTHING'
   return `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${values}) ON CONFLICT(${keyCol}) ${onConflict}`
 }
+
+/**
+ * The same write for a column-scoped image over a row that is still there: an UPDATE of those
+ * columns alone, with the upsert's binds (?1…?N = the columns in order, the key among them). The
+ * upsert cannot carry it on every table — its INSERT half is checked against the table's NOT NULL
+ * columns before the conflict is ever looked at, so an image holding only a goal's `cycle_id`
+ * was refused for lacking the goal's marker (audit #44 item 77). Null when the image holds
+ * nothing but the key.
+ */
+export function restoreUpdateSql(table: string, keyCol: string, cols: readonly string[]): string | null {
+  const sets = cols.map((c, i) => (c === keyCol ? null : `${c} = ?${i + 1}`)).filter(s => s != null)
+  const key = cols.indexOf(keyCol)
+  if (!sets.length || key < 0) return null
+  return `UPDATE ${table} SET ${sets.join(', ')} WHERE ${keyCol} = ?${key + 1}`
+}

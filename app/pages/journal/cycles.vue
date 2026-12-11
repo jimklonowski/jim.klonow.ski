@@ -228,7 +228,8 @@ async function confirmDelete(c: Cycle) {
 }
 
 const { run: deleteCycle } = useSaveAction(async (c: Cycle) => {
-  await $fetch('/api/journal/cycles/delete', { method: 'POST', body: { id: c.id } })
+  const res = await $fetch('/api/journal/cycles/delete', { method: 'POST', body: { id: c.id } })
   await refresh()
-}, { success: 'Deleted', error: 'Delete failed' })
+  return res
+}, { success: (_res, c) => `${c.name} deleted`, error: 'Delete failed', undo: () => refresh() })
 </script>

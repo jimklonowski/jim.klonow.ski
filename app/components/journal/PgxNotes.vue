@@ -182,9 +182,10 @@ const { run: save, pending: saving } = useSaveAction(async () => {
 }, { success: 'Note saved', error: 'Save failed' })
 
 const { run: remove } = useSaveAction(async (n: PgxNote) => {
-  await $fetch('/api/journal/pgx/delete', { method: 'POST', body: { id: n.id } })
+  const res = await $fetch('/api/journal/pgx/delete', { method: 'POST', body: { id: n.id } })
   await refresh()
-}, { success: 'Note deleted', error: 'Delete failed' })
+  return res
+}, { success: 'Note deleted', error: 'Delete failed', undo: () => refresh() })
 
 async function confirmDelete(n: PgxNote) {
   if (!confirm(`Delete the ${n.gene} note?`)) return

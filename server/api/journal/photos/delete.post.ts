@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
   // other half, not best-effort telemetry.
   const del = db.prepare('DELETE FROM progress_photos WHERE id = ?1').bind(id)
   const audit = auditStatement(event, { table: 'progress_photos', key: id, before, deleted: true, summary: `photo ${before.date} ${before.category}` })
-  await db.batch(audit ? [del, audit] : [del])
+  const results = await db.batch(audit ? [del, audit] : [del])
 
-  return { ok: true }
+  return { ok: true, undo: audit ? undoIds(auditIdOf(results.at(-1))) : [] }
 })

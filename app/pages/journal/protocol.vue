@@ -799,14 +799,16 @@ const { run: saveVersion, pending: savingVersion } = useSaveAction(async () => {
 })
 
 const { run: deleteItem } = useSaveAction(async (row: Row) => {
-  await $fetch('/api/journal/protocol/delete', { method: 'POST', body: { item_id: row.item.id } })
+  const res = await $fetch('/api/journal/protocol/delete', { method: 'POST', body: { item_id: row.item.id } })
   await refreshAll()
-}, { success: 'Deleted', error: 'Delete failed' })
+  return res
+}, { success: (_res, row) => `${row.item.name} deleted`, error: 'Delete failed', undo: () => refreshAll() })
 
 const { run: deleteVersion } = useSaveAction(async (v: ProtocolVersionRow) => {
-  await $fetch('/api/journal/protocol/delete', { method: 'POST', body: { version_id: v.id } })
+  const res = await $fetch('/api/journal/protocol/delete', { method: 'POST', body: { version_id: v.id } })
   await refreshAll()
-}, { success: 'Version deleted', error: 'Delete failed' })
+  return res
+}, { success: 'Version deleted', error: 'Delete failed', undo: () => refreshAll() })
 
 async function confirmDeleteItem(row: Row) {
   const n = row.versions.length

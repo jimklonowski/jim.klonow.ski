@@ -970,12 +970,13 @@ function reactivate(v: Vial) {
 }
 
 async function confirmDelete(v: Vial) {
-  if (!confirm(`Delete this ${v.compound} ${containerNoun(v.form)}? This can't be undone.`)) return
+  if (!confirm(`Delete this ${v.compound} ${containerNoun(v.form)}?`)) return
   await deleteVial(v)
 }
 
 const { run: deleteVial } = useSaveAction(async (v: Vial) => {
-  await $fetch('/api/journal/vials/delete', { method: 'POST', body: { id: v.id } })
+  const res = await $fetch('/api/journal/vials/delete', { method: 'POST', body: { id: v.id } })
   await refresh()
-}, { success: 'Deleted', error: 'Delete failed' })
+  return res
+}, { success: 'Deleted', error: 'Delete failed', undo: () => refresh() })
 </script>
