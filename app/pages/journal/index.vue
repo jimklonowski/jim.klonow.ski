@@ -432,6 +432,9 @@ const workoutsThisWeek = computed(() => {
   return (workoutsData.value ?? []).filter(w => w.date >= from).length
 })
 
+// The range the trends page will open on — the reader's kept choice, not a fixed "90d".
+const { days: trendDays } = useTrendRange()
+
 const metricCount = computed(() => {
   const withData = Object.keys(HEALTH_METRICS_META)
     .filter(k => healthEntries.value.some(e => (e as unknown as Record<string, number | null>)[k] != null))
@@ -441,7 +444,7 @@ const metricCount = computed(() => {
 
 const spokeCards = computed(() => {
   const cards = [
-    { label: 'TRENDS', to: '/journal/trends', meta: `${metricCount.value} metrics · 90d` },
+    { label: 'TRENDS', to: '/journal/trends', meta: `${metricCount.value} metrics · ${trendRangeLabel(trendDays.value)}` },
     { label: 'COMPOUNDS', to: '/journal/compounds', meta: `${activeCompounds.value} active · ${trackedCompounds.value} all` },
     { label: 'WORKOUTS', to: '/journal/workouts', meta: `${(workoutsData.value ?? []).length.toLocaleString('en-US')} · ${workoutsThisWeek.value} this wk` }
   ]

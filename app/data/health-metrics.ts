@@ -235,6 +235,9 @@ export const HEALTH_METRIC_GROUPS: ReadonlyArray<{ label: string, keys: readonly
   { label: 'Walking', keys: ['walking_speed_mph', 'walking_step_length_in', 'walking_asymmetry_pct', 'walking_double_support_pct'] }
 ]
 
+/** The health tiles /journal/trends shows until the reader picks their own (useTrendRange). */
+export const DEFAULT_TREND_METRICS = ['vo2_max', 'body_fat_pct', 'sleep_total_min', 'recovery_score', 'strain', 'sleep_performance_pct']
+
 // The formatter itself lives in shared/utils/duration.ts (the pet's voice needs it off the client
 // too); every page keeps importing it from here.
 export { formatDuration } from '#shared/utils/duration'

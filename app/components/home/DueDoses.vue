@@ -16,7 +16,7 @@
       class="flex items-start gap-2"
     >
       <span
-        class="w-14 shrink-0 pt-[7px] text-label tracking-[0.06em] text-muted"
+        class="w-14 shrink-0 pt-1.75 text-label tracking-[0.06em] text-muted"
         :title="row.title"
       >{{ row.label }}</span>
       <!-- A long chip (name · site · usual time) wraps inside the column instead of pushing past it. -->

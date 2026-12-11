@@ -427,7 +427,7 @@ const { index: estimateIndex } = await useMealEstimates()
 const { data: dexaData } = await useDexaEntries()
 const { role, isOwner } = await useAuth()
 
-const { inRange, smoothRows, notes, cutoff } = useTrendRange()
+const { inRange, smoothRows, notes, cutoff, metrics: selectedHealthKeys } = useTrendRange()
 const today = useToday()
 
 const entries = computed(() => journalData.value ?? [])
@@ -961,11 +961,8 @@ const HEALTH_COLORS: Record<string, string> = {
   sleep_performance_pct: CHART_INDIGO
 }
 
-const DEFAULT_HEALTH_KEYS = [
-  'vo2_max', 'body_fat_pct', 'sleep_total_min', 'recovery_score', 'strain', 'sleep_performance_pct'
-]
-
-const selectedHealthKeys = useState<string[]>('journal-health-metrics', () => [...DEFAULT_HEALTH_KEYS])
+// Which health tiles are shown is one of the kept choices (useTrendRange → the `trends` cookie),
+// beside the range: the set picked here is the set a reload or the next visit opens on.
 
 // One group per kind of reading, each under its own label: forty-odd metrics in one flat list
 // were not something to scan.
