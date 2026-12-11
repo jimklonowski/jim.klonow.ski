@@ -14,6 +14,11 @@ export const STORABLE_MARKER_KEYS: ReadonlySet<string> = new Set(
   Object.entries(BIOMARKERS).filter(([, meta]) => !meta.computed).map(([key]) => key)
 )
 
+/** A marker's name as the pages print it, for an audit line; the key itself when unknown. */
+export function labMarkerLabel(key: string): string {
+  return Object.hasOwn(BIOMARKERS, key) ? BIOMARKERS[key]!.label : key
+}
+
 /** R2 object keys are stored bare and served through the authenticated proxy by exact key. */
 const SAFE_PDF_NAME = /^[\w][\w .()+-]{0,120}\.pdf$/i
 

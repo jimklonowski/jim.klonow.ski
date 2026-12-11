@@ -144,6 +144,8 @@
           :entries="cardEntries(key)"
           :latest-markers="timeTravelling ? newest?.markers ?? null : null"
           :auto-open="key === linkedMarker"
+          :can-correct="isOwner"
+          @corrected="onCorrected"
         />
       </div>
       <p
@@ -322,6 +324,12 @@ const route = useRoute()
 const router = useRouter()
 
 const entries = computed(() => data.value ?? [])
+
+/** A reading was corrected on a marker card (item 76): the draws, and the shell's flag counts. */
+function onCorrected() {
+  refresh()
+  refreshNuxtData('overview')
+}
 
 // --- time travel ---
 // The scrubber at the bottom picks a draw, and everything above it is computed from the draws on

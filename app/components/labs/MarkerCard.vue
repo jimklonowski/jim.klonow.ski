@@ -231,59 +231,100 @@
                 class="w-24 text-right"
               >{{ s.name }}</span>
             </div>
-            <div
+            <template
               v-for="(row, i) in history"
               :key="row.date"
-              class="flex items-center justify-between gap-3 px-2 py-1.5 text-small"
-              :class="i % 2 ? 'bg-inset' : ''"
-              :data-reading-row="row.date"
             >
-              <span class="flex items-center gap-1.5 min-w-0">
-                <span class="text-muted">{{ row.dateLabel }}</span>
-                <span
-                  v-if="row.oddLab"
-                  class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
-                  :title="`Run by ${row.oddLab}, not the usual lab — its range and assay may differ`"
-                >{{ row.oddLab }}</span>
-                <span
-                  v-for="t in row.tags"
-                  :key="t.kind"
-                  class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
-                  :title="t.text"
-                >{{ t.short }}</span>
-              </span>
-              <span class="flex items-baseline gap-3">
-                <span
-                  v-for="r in row.readings"
-                  :key="r.key"
-                  class="flex items-baseline justify-end gap-2"
-                  :class="series.length > 1 ? 'w-24' : ''"
-                  :title="r.provenance || undefined"
-                >
-                  <template v-if="r.value != null">
-                    <span class="text-hi">{{ r.value }}<span
-                      v-if="r.flagged"
-                      class="text-warn"
-                    >*</span><span
-                      v-if="r.noted"
-                      class="text-warn"
-                    >†</span></span>
-                    <span
-                      v-if="series.length === 1"
-                      class="text-label text-muted"
-                    >{{ meta.unit }}</span>
-                    <span
-                      class="text-label w-9 text-right"
-                      :style="{ color: r.color }"
-                    >{{ r.label }}</span>
-                  </template>
+              <div
+                class="flex items-center justify-between gap-3 px-2 py-1.5 text-small"
+                :class="i % 2 ? 'bg-inset' : ''"
+                :data-reading-row="row.date"
+              >
+                <!-- The chips wrap under the date on a narrow screen: three of them (by hand, the
+                     lab, a reading tag) used to run on into the figure at phone width. -->
+                <span class="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                  <span class="text-muted whitespace-nowrap">{{ row.dateLabel }}</span>
                   <span
-                    v-else
-                    class="text-faint"
-                  >—</span>
+                    v-if="row.byHand"
+                    class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
+                    title="The figure was corrected by hand, not read by the extraction — the history on /tools/data has what it was"
+                    data-by-hand
+                  >by hand</span>
+                  <span
+                    v-if="row.oddLab"
+                    class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
+                    :title="`Run by ${row.oddLab}, not the usual lab — its range and assay may differ`"
+                  >{{ row.oddLab }}</span>
+                  <span
+                    v-for="t in row.tags"
+                    :key="t.kind"
+                    class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
+                    :title="t.text"
+                  >{{ t.short }}</span>
                 </span>
-              </span>
-            </div>
+                <span class="flex items-baseline gap-3 shrink-0">
+                  <span
+                    v-for="r in row.readings"
+                    :key="r.key"
+                    class="flex items-baseline justify-end gap-2"
+                    :class="series.length > 1 ? 'w-24' : ''"
+                    :title="r.provenance || undefined"
+                  >
+                    <template v-if="r.value != null">
+                      <span class="text-hi">{{ r.value }}<span
+                        v-if="r.flagged"
+                        class="text-warn"
+                      >*</span><span
+                        v-if="r.noted"
+                        class="text-warn"
+                      >†</span></span>
+                      <span
+                        v-if="series.length === 1"
+                        class="text-label text-muted"
+                      >{{ meta.unit }}</span>
+                      <span
+                        class="text-label w-9 text-right"
+                        :style="{ color: r.color }"
+                      >{{ r.label }}</span>
+                      <!-- The owner corrects a misread figure here (item 76); a computed marker has
+                         no stored figure to correct. -->
+                      <button
+                        v-if="canCorrect && r.editable"
+                        type="button"
+                        class="tap text-faint hover:text-accent cursor-pointer"
+                        :class="editing === `${row.date}|${r.key}` ? 'text-accent' : ''"
+                        :aria-label="`Correct the ${r.name} reading of ${row.dateLabel}`"
+                        :aria-expanded="editing === `${row.date}|${r.key}`"
+                        title="Correct this reading"
+                        data-reading-correct
+                        @click="editing = editing === `${row.date}|${r.key}` ? null : `${row.date}|${r.key}`"
+                      >✎</button>
+                    </template>
+                    <span
+                      v-else
+                      class="text-faint"
+                    >—</span>
+                  </span>
+                </span>
+              </div>
+              <template
+                v-for="r in row.readings"
+                :key="`edit-${r.key}`"
+              >
+                <LabsReadingEdit
+                  v-if="canCorrect && r.raw != null && editing === `${row.date}|${r.key}`"
+                  :date="row.date"
+                  :marker-key="r.key"
+                  :label="r.name"
+                  :unit="r.unit"
+                  :value="r.raw"
+                  :qualifier="r.qualifier"
+                  :pdf-url="r.pdfUrl"
+                  @close="editing = null"
+                  @saved="onCorrected"
+                />
+              </template>
+            </template>
           </div>
           <p
             v-else
@@ -313,11 +354,11 @@ import { E2_IMMUNOASSAY, E2_SENSITIVE, ESTRADIOL_ASSAYS, ESTRADIOL_DESCRIPTION, 
 import { boundKind, boundPhrase, boundValueText, caveatCompoundOn, isCensored, readingNoteOn } from '#shared/utils/labNotes'
 import type { ReadingNote } from '#shared/utils/labNotes'
 import { pgxHeading, pgxNotesForMarker } from '#shared/utils/pgx'
-import { readingOn, readingProvenanceText, readingValueText, usualLab, type Readings } from '#shared/utils/labReadings'
+import { readingOn, readingProvenanceText, readingValueText, usualLab, type Qualifier, type Readings } from '#shared/utils/labReadings'
 import { PHLEBOTOMY_EFFECT_DAYS, PHLEBOTOMY_MARKERS, RBC_MASS_MARKERS, RBC_TURNOVER_DAYS, readingTags, transitionalWindows } from '#shared/utils/hematocrit'
 import { effectiveRules } from '~/utils/adherence'
 
-type Entry = { date: string, markers: Record<string, number | null>, notes?: Record<string, ReadingNote>, readings?: Readings }
+type Entry = { date: string, markers: Record<string, number | null>, notes?: Record<string, ReadingNote>, readings?: Readings, sources?: string[] }
 
 const props = defineProps<{
   /** The marker — or, for estradiol, either of its two assay keys: the card then stands for both
@@ -334,6 +375,12 @@ const props = defineProps<{
    * see where you've come from. Leave unset when the card is showing the present.
    */
   latestMarkers?: Record<string, number | null> | null
+  /** The owner: each stored reading in the detail offers a correction (item 76). */
+  canCorrect?: boolean
+}>()
+const emit = defineEmits<{
+  /** A reading was corrected and saved: the page reloads the draws. */
+  corrected: []
 }>()
 
 // Hormones the protocol is expected to suppress — annotated so a LOW reading reads as
@@ -550,13 +597,40 @@ const chartRules = computed(() => series.value.flatMap(s => (s.meta.refMax != nu
 // its name, since its range and assay may differ.
 const usual = computed(() => usualLab(withValue.value, faceKey.value))
 
+// The one reading being corrected, as "date|key"; null when none is open.
+const editing = ref<string | null>(null)
+const toast = useToast()
+function onCorrected(summary: string, summaryCleared: boolean) {
+  editing.value = null
+  toast.add({
+    title: 'Reading corrected',
+    description: `${summary}${summaryCleared ? ' · the draw\'s AI summary was cleared' : ''}`,
+    color: 'success'
+  })
+  emit('corrected')
+}
+
+/** The link the PDF proxy serves for the report a reading came from, when the draw still names it. */
+function pdfUrlOf(e: Entry, source: string | undefined): string | null {
+  const sources = e.sources ?? []
+  const url = source ? `/api/labs/pdf/${encodeURIComponent(source)}` : null
+  if (url && sources.includes(url)) return url
+  return sources.length === 1 ? sources[0]! : null
+}
+
 /** One reading of one series on one draw, as a history cell. */
-function readingCell(e: Entry, s: { key: string, meta: BiomarkerMeta }) {
+function readingCell(e: Entry, s: { key: string, meta: BiomarkerMeta, name: string }) {
   const value = e.markers[s.key]
-  if (value == null) return { key: s.key, value: null, color: '', label: '', flagged: false, noted: false, provenance: '' }
+  const blank = { key: s.key, name: s.name, unit: s.meta.unit, raw: null as number | null, qualifier: null as Qualifier | null, pdfUrl: null as string | null, editable: false, byHand: false }
+  if (value == null) return { ...blank, value: null, color: '', label: '', flagged: false, noted: false, provenance: '' }
   const prov = readingOn(e, s.key)
   return {
-    key: s.key,
+    ...blank,
+    raw: value,
+    qualifier: prov?.qualifier ?? null,
+    pdfUrl: pdfUrlOf(e, prov?.source),
+    editable: !s.meta.computed,
+    byHand: prov?.by_hand === true,
     // "<10" / ">1500" when the report printed a bound.
     value: readingValueText(num(value), prov),
     color: STATUS_COLORS[getStatus(value, s.meta)],
@@ -579,6 +653,7 @@ const history = computed(() =>
         date: e.date,
         dateLabel: formatDate(e.date),
         readings: series.value.map(s => readingCell(e, s)),
+        byHand: series.value.some(s => e.markers[s.key] != null && readingOn(e, s.key)?.by_hand === true),
         oddLab: lab && lab !== usual.value ? lab : null,
         tags: tagsOn(e.date)
       }

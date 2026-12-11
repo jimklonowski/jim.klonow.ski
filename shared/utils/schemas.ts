@@ -575,6 +575,17 @@ export const zLabsSave = z.object({
   symmetry: zJsonBlock
 })
 
+/**
+ * One reading of one draw corrected by hand (shared/utils/labCorrection.ts). `value` null removes
+ * the reading; `qualifier` null says "a measurement", absent leaves the bound as it is.
+ */
+export const zLabsCorrect = z.object({
+  date: zIsoDate,
+  key: z.string().min(1).max(64),
+  value: z.number().finite().min(-1e9).max(1e9).nullable(),
+  qualifier: z.enum(['<', '>']).nullable().optional()
+})
+
 // --- Apple Health webhook (Health Auto Export) ---
 
 // A third-party payload, so malformed items are skipped rather than failing the batch: a metric

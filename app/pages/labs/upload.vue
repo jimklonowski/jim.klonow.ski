@@ -191,6 +191,21 @@
           <span class="text-label text-muted normal-case truncate">{{ filename }}</span>
         </TuiHeader>
 
+        <!-- The date already has a row: what saving does to it, before SAVE (item 76). -->
+        <p
+          v-if="replaceNotice"
+          class="mt-2.5 text-small leading-[1.7] text-warn border-l-2 border-warn pl-2.5"
+          data-replace-notice
+        >
+          {{ replaceNotice }}
+        </p>
+        <p
+          v-if="previewEntries.length"
+          class="mt-2 text-meta text-faint"
+        >
+          Read each figure against the PDF — click one to correct it before saving.
+        </p>
+
         <div
           v-if="previewEntries.length"
           class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-px bg-line border border-line mt-2.5"
@@ -206,9 +221,63 @@
             >
               {{ entry.label }}
             </p>
+            <div
+              v-if="editingKey === entry.key"
+              class="mt-1.5"
+            >
+              <UInput
+                v-model="editDraft"
+                inputmode="decimal"
+                size="sm"
+                autofocus
+                class="w-full"
+                :color="editDraft.trim() && parseFigure(editDraft) == null ? 'error' : undefined"
+                :aria-label="`${entry.label}, corrected figure`"
+                data-preview-edit-input
+                @keydown.enter="applyEdit(entry)"
+                @keydown.esc="cancelEdit"
+              />
+              <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-label">
+                <button
+                  type="button"
+                  class="tap text-accent hover:text-accent-hover cursor-pointer"
+                  data-preview-edit-apply
+                  @click="applyEdit(entry)"
+                >
+                  use
+                </button>
+                <button
+                  type="button"
+                  class="tap text-muted hover:text-accent cursor-pointer"
+                  @click="cancelEdit"
+                >
+                  cancel
+                </button>
+                <button
+                  type="button"
+                  class="tap text-muted hover:text-danger cursor-pointer"
+                  title="Leave this figure out of the save"
+                  data-preview-edit-drop
+                  @click="dropFigure(entry)"
+                >
+                  drop
+                </button>
+              </div>
+            </div>
+            <button
+              v-else-if="entry.known"
+              type="button"
+              class="block num-display text-figure leading-none mt-1.5 cursor-pointer hover:text-accent transition-colors disabled:cursor-default disabled:hover:text-inherit"
+              :title="saving ? SAVING_HOLD : entry.qualifier ? 'Printed as a bound, not a measurement — click to correct the figure' : 'Click to correct this figure before saving'"
+              :disabled="saving"
+              :data-preview-edit="entry.key"
+              @click="startEdit(entry)"
+            >
+              {{ entry.qualifier ?? '' }}{{ entry.value }}
+            </button>
             <p
+              v-else
               class="num-display text-figure leading-none mt-1.5"
-              :title="entry.qualifier ? 'Printed as a bound, not a measurement' : undefined"
             >
               {{ entry.qualifier ?? '' }}{{ entry.value }}
             </p>
@@ -223,6 +292,37 @@
               class="mt-1 text-micro text-warn leading-tight"
             >
               {{ entry.converted }}
+            </p>
+            <!-- Typed over the extraction's reading: what it read, and the way back. -->
+            <p
+              v-if="entry.readAs != null"
+              class="mt-1 text-micro text-warn leading-tight"
+              data-preview-edited
+            >
+              by hand · read as {{ entry.readAs }}
+              <button
+                type="button"
+                class="tap text-accent hover:text-accent-hover cursor-pointer disabled:opacity-50"
+                :disabled="saving"
+                @click="undoEdit(entry)"
+              >
+                undo
+              </button>
+            </p>
+            <!-- Against the row already on file for this date. -->
+            <p
+              v-if="entry.replaces"
+              class="mt-1 text-micro text-warn leading-tight"
+              data-preview-replaces
+            >
+              {{ entry.replaces }}
+            </p>
+            <p
+              v-else-if="entry.sameOnFile"
+              class="mt-1 text-micro text-faint leading-tight"
+              data-preview-same
+            >
+              same as on file
             </p>
             <!-- What the report printed beside the value (item 72): lab, assay, its own range. -->
             <p
@@ -240,6 +340,21 @@
           class="mt-2.5 text-small text-muted"
         >
           No numeric {{ figureNoun }} in this report.
+        </p>
+        <p
+          v-if="droppedLabels.length"
+          class="mt-2.5 text-small text-warn"
+          data-preview-dropped
+        >
+          Left out of the save by hand: {{ droppedLabels.join(', ') }}
+          <button
+            type="button"
+            class="tap text-accent hover:text-accent-hover cursor-pointer disabled:opacity-50"
+            :disabled="saving"
+            @click="restoreDropped"
+          >
+            put {{ droppedLabels.length === 1 ? 'it' : 'them' }} back
+          </button>
         </p>
       </section>
 
@@ -377,7 +492,9 @@
 
 <script setup lang="ts">
 import type { QualitativeResult } from '#shared/types/labs'
+import { parseFigure } from '#shared/utils/labCorrection'
 import { printedUnitDiffers, readingProvenanceText, type Readings } from '#shared/utils/labReadings'
+import { flatFigures, removeFigureAt, replacePreview, replaceSummary, setFigureAt } from '#shared/utils/uploadReplace'
 import { BIOMARKERS } from '~/data/biomarkers'
 import { dexaFieldMeta } from '~/data/dexa'
 
@@ -474,6 +591,8 @@ const processing = ref(false)
 const error = ref('')
 const filename = ref('')
 const result = ref<LabResult | null>(null)
+/** The extraction as the model returned it, before any hand edit: what "read as" and undo go back to. */
+const extracted = ref<LabResult | null>(null)
 const saving = ref(false)
 const saveResult = ref<{ ok: boolean, date?: string, message?: string, planned?: { id: number, date: string } | null } | null>(null)
 const saved = computed(() => saveResult.value?.ok === true)
@@ -516,6 +635,12 @@ interface PreviewEntry {
   /** Set when the report printed the value in another unit than the stored one, so the figure
    * shown was converted by the extraction: the one step worth reading against the PDF. */
   converted?: string
+  /** What the extraction read, when the figure on screen was typed over it (item 76). */
+  readAs?: number
+  /** "replaces 1500 on file" — the date already has this figure, and saving changes it. */
+  replaces?: string
+  /** The date already has exactly this figure. */
+  sameOnFile?: boolean
 }
 
 // The top-level DEXA groups in report order, flattened to dotted paths ('total.body_fat_pct').
@@ -533,10 +658,66 @@ function flattenDexa(res: LabResult): PreviewEntry[] {
   return out
 }
 
+// --- against the row on file, and against the extraction (item 76) ---
+// A second PDF for a date merges into the draw (a figure it carries replaces the one on file) and
+// a second report for a scan replaces the scan whole. Neither was said before SAVE. The lists are
+// the same ones /labs and /labs/dexa read; they are fetched again once a PDF has been read, so
+// the comparison is with what is on file now.
+const { data: drawsOnFile, refresh: refreshDrawsOnFile } = useLabsEntries()
+const { data: scansOnFile, refresh: refreshScansOnFile } = useDexaEntries()
+
+const storable = (key: string) => !!BIOMARKERS[key] && !BIOMARKERS[key]!.computed
+/** The figures a save would write, flat: a scan's dotted paths, or the markers the site stores. */
+function figuresOf(res: LabResult | null): Record<string, number> {
+  if (!res) return {}
+  if (reportType.value === 'dexa') return flatFigures(res as unknown as Record<string, unknown>, DEXA_GROUPS)
+  return Object.fromEntries(Object.entries(res.markers ?? {}).filter(([key, v]) => storable(key) && typeof v === 'number'))
+}
+const extractedFigures = computed(() => figuresOf(extracted.value))
+
+const onFile = computed(() => {
+  const res = result.value
+  if (!res) return null
+  if (reportType.value === 'dexa') {
+    const scan = scansOnFile.value?.find(s => s.date === res.date)
+    return scan ? { figures: flatFigures(scan as unknown as Record<string, unknown>, DEXA_GROUPS), readings: null } : null
+  }
+  const draw = drawsOnFile.value?.find(e => e.date === res.date)
+  if (!draw) return null
+  // The list adds the derived markers (Trig/HDL, HOMA-IR…) on the way in; they are not stored.
+  return { figures: Object.fromEntries(Object.entries(draw.markers).filter(([key, v]) => storable(key) && v != null)), readings: draw.readings ?? null }
+})
+const replacing = computed(() => (onFile.value ? replacePreview(onFile.value.figures, figuresOf(result.value), onFile.value.readings, result.value?.readings) : null))
+const replacedByKey = computed(() => new Map((replacing.value?.changed ?? []).map(c => [c.key, c])))
+const sameOnFile = computed(() => new Set(replacing.value?.same ?? []))
+
+/** Above the figures, until the save: what it will do to the row this date already has. */
+const replaceNotice = computed(() => {
+  const res = result.value
+  const diff = replacing.value
+  if (!res || !diff || saved.value) return ''
+  const when = formatDate(res.date, 'long')
+  return reportType.value === 'dexa'
+    ? `A scan is already on file for ${when}. Saving replaces it: ${replaceSummary(diff, 'scan') || 'no figures in this report'}.`
+    : `A draw is already on file for ${when}. Saving merges this PDF into it: ${replaceSummary(diff, 'draw') || 'no markers in this PDF'}.`
+})
+
+/** The foot lines every cell shares: typed over the extraction, and against the row on file. */
+function withEdits(entry: PreviewEntry): PreviewEntry {
+  const read = extractedFigures.value[entry.key]
+  const replaced = replacedByKey.value.get(entry.key)
+  return {
+    ...entry,
+    readAs: read != null && read !== entry.value ? read : undefined,
+    replaces: replaced ? `replaces ${replaced.wasText} on file${replaced.wasByHand ? ' (corrected by hand)' : ''}` : undefined,
+    sameOnFile: sameOnFile.value.has(entry.key)
+  }
+}
+
 // One labelled list whatever the report type, so the preview grid is the same for all three.
 // It used to read `markers` alone, and a DEXA scan — which has none — previewed as "0 markers ·
 // No numeric markers in this report" with thirty good figures sitting behind it.
-const previewEntries = computed<PreviewEntry[]>(() => {
+const rawPreviewEntries = computed<PreviewEntry[]>(() => {
   const res = result.value
   if (!res) return []
   if (reportType.value === 'dexa') return flattenDexa(res)
@@ -553,10 +734,99 @@ const previewEntries = computed<PreviewEntry[]>(() => {
       return {
         key, value, label: meta?.label ?? key, unit: meta?.unit ?? 'unrecognized key', known: !!meta, qualifier: prov?.qualifier,
         converted: printedUnitDiffers(prov, meta?.unit) ? `printed in ${prov!.unit}: check the conversion` : undefined,
-        provenance: readingProvenanceText(prov) || undefined
+        // The cell has its own "by hand · read as X" line; the foot line is what the report printed.
+        provenance: readingProvenanceText(prov ? { ...prov, by_hand: undefined } : prov) || undefined
       }
     })
 })
+const previewEntries = computed<PreviewEntry[]>(() => rawPreviewEntries.value.map(withEdits))
+
+// --- correcting a figure before it is saved (item 76) ---
+// The preview was read-only: a misread figure meant saving it and fixing the row afterwards, or
+// editing the downloaded JSON. A click on a figure now opens it; what is typed lands on the
+// result — so the grid, DOWNLOAD JSON and SAVE TO SITE all carry it, as the fasting cell and the
+// scale weight already do — and a marker typed by hand is saved marked as such.
+const editingKey = ref<string | null>(null)
+const editDraft = ref('')
+
+function startEdit(entry: PreviewEntry) {
+  if (saving.value) return
+  editingKey.value = entry.key
+  editDraft.value = String(entry.value)
+}
+
+function cancelEdit() {
+  editingKey.value = null
+}
+
+/** Writes one figure onto the result; a marker that differs from the extraction's read is marked by hand. */
+function setFigure(key: string, value: number) {
+  const res = result.value
+  if (!res) return
+  if (reportType.value === 'dexa') {
+    setFigureAt(res as unknown as Record<string, unknown>, key, value)
+  }
+  else {
+    res.markers = { ...res.markers, [key]: value }
+    const { by_hand: _was, ...prov } = res.readings?.[key] ?? {}
+    const typed = extractedFigures.value[key] !== value
+    const next = typed ? { ...prov, by_hand: true as const } : prov
+    const others = Object.fromEntries(Object.entries(res.readings ?? {}).filter(([k]) => k !== key))
+    res.readings = Object.keys(next).length ? { ...others, [key]: next } : others
+  }
+  editedAfterSave()
+}
+
+function applyEdit(entry: PreviewEntry) {
+  const value = parseFigure(editDraft.value)
+  // Not a number: the field stays open and red; nothing is written.
+  if (value == null) return
+  editingKey.value = null
+  if (value !== entry.value) setFigure(entry.key, value)
+}
+
+function undoEdit(entry: PreviewEntry) {
+  if (saving.value || entry.readAs == null) return
+  setFigure(entry.key, entry.readAs)
+}
+
+/** Leaves one figure out of the save: the extraction filed it under a marker it is not. */
+function dropFigure(entry: PreviewEntry) {
+  const res = result.value
+  if (!res || saving.value) return
+  editingKey.value = null
+  if (reportType.value === 'dexa') {
+    removeFigureAt(res as unknown as Record<string, unknown>, entry.key)
+  }
+  else {
+    res.markers = Object.fromEntries(Object.entries(res.markers ?? {}).filter(([key]) => key !== entry.key))
+    res.readings = Object.fromEntries(Object.entries(res.readings ?? {}).filter(([key]) => key !== entry.key))
+  }
+  editedAfterSave()
+}
+
+const droppedKeys = computed(() => {
+  const now = figuresOf(result.value)
+  return Object.keys(extractedFigures.value).filter(key => !(key in now))
+})
+const droppedLabels = computed(() => droppedKeys.value.map(key => (reportType.value === 'dexa' ? dexaFieldMeta(key).label : BIOMARKERS[key]?.label ?? key)))
+
+function restoreDropped() {
+  const res = result.value
+  if (!res || saving.value) return
+  for (const key of droppedKeys.value) {
+    const value = extractedFigures.value[key]!
+    if (reportType.value === 'dexa') {
+      setFigureAt(res as unknown as Record<string, unknown>, key, value)
+    }
+    else {
+      res.markers = { ...res.markers, [key]: value }
+      const prov = extracted.value?.readings?.[key]
+      if (prov) res.readings = { ...res.readings, [key]: prov }
+    }
+  }
+  editedAfterSave()
+}
 
 // DEXA figures aren't lab markers; the headings and counts say so.
 const figureNoun = computed(() => (reportType.value === 'dexa' ? 'figures' : 'markers'))
@@ -671,6 +941,8 @@ async function upload(file: File) {
   processing.value = true
   error.value = ''
   result.value = null
+  extracted.value = null
+  editingKey.value = null
   saveResult.value = null
   fastingSetByHand.value = false
 
@@ -679,7 +951,11 @@ async function upload(file: File) {
     form.append('pdf', file)
     form.append('type', reportType.value)
     result.value = await $fetch<LabResult>('/api/labs/process-pdf', { method: 'POST', body: form })
+    extracted.value = JSON.parse(JSON.stringify(result.value)) as LabResult
     reportWeight.value = typeof result.value.weight_lbs === 'number' ? result.value.weight_lbs : null
+    // What is on file for this date, as of now (not awaited: the preview is already readable).
+    if (reportType.value === 'dexa') refreshScansOnFile()
+    else refreshDrawsOnFile()
   }
   catch (e: unknown) {
     // Refused before the model was called, so nothing was spent: unlock and read it again.
@@ -708,6 +984,8 @@ function reset() {
   summaryRun++ // orphan a summary still being written for the result going away
   afterUnlock = null // and a PIN retry that would have re-run a call for it
   result.value = null
+  extracted.value = null
+  editingKey.value = null
   error.value = ''
   filename.value = ''
   saveResult.value = null
@@ -733,6 +1011,8 @@ function downloadJson() {
 
 async function saveToSite() {
   if (!result.value) return
+  // A figure still open in its field has not been applied; saving would write the old one.
+  editingKey.value = null
   saving.value = true
   saveResult.value = null
   try {
@@ -743,6 +1023,9 @@ async function saveToSite() {
     saveResult.value = { ok: true, date: res.date, planned: res.planned ?? null }
     // The shell summary carries the last-draw date, flag counts, PDF total and latest DEXA.
     await refreshNuxtData('overview')
+    // And the row on file is now this one: an edit made after the save compares against it.
+    if (res.table === 'dexa_entries') refreshScansOnFile()
+    else refreshDrawsOnFile()
     // Each table has its own narrator: a draw gets the marker-history summary, a scan the
     // body-composition one. Both store the prose on the row for their page to show.
     generateSummary(res.table === 'dexa_entries' ? '/api/dexa/generate-summary' : '/api/labs/generate-summary', res.date)

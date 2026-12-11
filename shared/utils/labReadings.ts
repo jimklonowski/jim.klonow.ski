@@ -24,6 +24,12 @@ export interface ReadingProvenance {
   assay?: string
   /** The PDF the reading came from — one of the row's `sources` keys. */
   source?: string
+  /**
+   * The figure was typed by the owner, not read by the extraction: corrected in place on /labs
+   * or edited in the upload preview (audit #44 item 76). The rest of the provenance is still
+   * what the report printed.
+   */
+  by_hand?: true
 }
 
 export type Readings = Record<string, ReadingProvenance>
@@ -73,6 +79,7 @@ export function sanitizeReadings(input: unknown, allowedKeys: ReadonlySet<string
     if (assay) p.assay = assay
     const source = typeof r.source === 'string' && sources.includes(r.source) ? r.source : defaultSource && sources.includes(defaultSource) ? defaultSource : undefined
     if (source) p.source = source
+    if (r.by_hand === true) p.by_hand = true
     if (Object.keys(p).length) out[key] = p
   }
   return out
@@ -186,7 +193,8 @@ export function readingProvenanceText(prov: ReadingProvenance | null | undefined
     prov.lab,
     prov.assay,
     range ? `printed range ${range}${prov.unit ? ` ${prov.unit}` : ''}` : prov.unit ? `printed in ${prov.unit}` : '',
-    prov.qualifier === '>' ? 'at the instrument ceiling — a bound, not a measurement' : prov.qualifier === '<' ? 'below the instrument floor — a bound, not a measurement' : ''
+    prov.qualifier === '>' ? 'at the instrument ceiling — a bound, not a measurement' : prov.qualifier === '<' ? 'below the instrument floor — a bound, not a measurement' : '',
+    prov.by_hand ? 'figure corrected by hand' : ''
   ].filter(Boolean).join(' · ')
 }
 
