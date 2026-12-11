@@ -24,19 +24,38 @@ interface DayLists {
   date: string
   sodas?: SodaEntry[] | null
   water?: WaterEntry[] | null
+  food?: Partial<Record<string, string>> | null
+}
+
+/** `food` with one slot set to `text` — or without that slot, for an empty text. A new object. */
+export function withSlot(food: Partial<Record<string, string>> | null | undefined, slot: string, text: string): Record<string, string> {
+  const rest = Object.entries(food ?? {}).filter((pair): pair is [string, string] => pair[0] !== slot && pair[1] != null)
+  return Object.fromEntries(text ? [...rest, [slot, text]] : rest)
 }
 
 /**
  * `list` with each of `taps` shown on its day, after the entries the server sent — a tap whose
  * id the day already holds (it landed, the answer was what got lost) is not shown twice. A day
  * with no row yet gets one, in date order. The same array comes back when there is nothing to
- * add, so an overlay with an empty queue changes nothing.
+ * add, so an overlay with an empty queue changes nothing. A queued meal goes into its slot.
  */
 export function overlayTaps<T extends DayLists>(list: T[], taps: readonly PendingTap[]): T[] {
   let out = list
   for (const tap of taps) {
-    const key = tap.kind === 'soda' ? 'sodas' : 'water'
     const idx = out.findIndex(e => e.date === tap.date)
+    if (tap.kind === 'meal') {
+      // A queued meal is its slot SET (audit #44 item 79): the day shows that text in the slot,
+      // or the slot empty for a queued clear. A day already reading so is left as it is.
+      const food = (idx >= 0 ? out[idx]!.food : null) ?? {}
+      if ((food[tap.slot] ?? '') === tap.text) continue
+      const next = withSlot(food, tap.slot, tap.text)
+      const day = { ...(idx >= 0 ? out[idx]! : { date: tap.date }), food: next } as T
+      out = idx >= 0
+        ? out.map((e, i) => (i === idx ? day : e))
+        : [...out, day].sort((a, b) => a.date.localeCompare(b.date))
+      continue
+    }
+    const key = tap.kind === 'soda' ? 'sodas' : 'water'
     const held = ((idx >= 0 ? out[idx]![key] : null) ?? []) as Array<{ id?: string }>
     if (held.some(e => e.id === tap.id)) continue
     const entry = tap.kind === 'soda'

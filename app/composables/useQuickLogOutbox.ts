@@ -1,4 +1,5 @@
 import type { SodaEntry, WaterEntry } from '#shared/types/journal'
+import { MEAL_SLOT_LABELS, type MealSlot } from '#shared/utils/nutrition'
 import { LOGIN_PATH } from '#shared/utils/access'
 import { setPendingTapSource } from '~/utils/journalPatch'
 
@@ -26,6 +27,18 @@ import { setPendingTapSource } from '~/utils/journalPatch'
 //     kind of session it was made in: an owner's tap is never replayed into the demo sandbox, nor
 //     a demo tap into the real journal — each waits for its own session.
 //
+// Meals too (audit #44 item 79). The hub's one-line meal log failed outright with no network —
+// the text typed at the table was gone, where a soda tapped at the same moment was kept. A meal
+// is a different kind of write, though: not a row added to a list but one slot of one day SET to
+// a text ('' clears it). So a queued meal is keyed by its day and slot, not by its own id:
+//   - the newest write of a slot replaces the queued one (last write wins) — the queue never
+//     holds two for the same slot, and nothing is replayed that was typed over since;
+//   - it remembers what the slot held before the first of them (`was`), so discarding it can put
+//     the row back without asking a server that may still be out of reach;
+//   - a write of the slot that DOES get through takes the queued one out first (takeMealTap), so
+//     an older text can never be replayed over a newer one.
+// The replay is the same POST /api/journal/meal, which sets the slot: sending it twice is safe.
+//
 // localStorage, not IndexedDB: the queue is a handful of small objects, read and written whole,
 // and every write is wrapped — storage can be absent or throw in a private window, and a tap
 // must still go to the server then. No service worker is involved: this is about keeping the
@@ -34,11 +47,16 @@ import { setPendingTapSource } from '~/utils/journalPatch'
 /** The kind of session a tap was made in — the only kind it is ever sent back into. */
 export type TapRole = 'owner' | 'demo'
 
+/** One slot of one day set to `text` ('' clears it); `was` is what the slot held before it was queued. */
+export type PendingMeal = { id: string, kind: 'meal', date: string, slot: MealSlot, text: string, was: string, role?: TapRole }
+
 export type PendingTap
   = { id: string, kind: 'soda', date: string, time: string, drink?: string, size?: string, role?: TapRole }
     | { id: string, kind: 'water', date: string, time: string, oz: number, role?: TapRole }
+    | PendingMeal
 
-type TapLists = { sodas?: SodaEntry[], water?: WaterEntry[] }
+type DayFood = Partial<Record<MealSlot, string>>
+type TapLists = { sodas?: SodaEntry[], water?: WaterEntry[], food?: DayFood }
 
 /** What the page does about a tap leaving the queue: both mirror the journal list. */
 export interface OutboxHandlers {
@@ -155,9 +173,12 @@ export function isPendingId(id: string | undefined): boolean {
  * Sends one tap. Resolves with the day's list the server now holds, or rejects. `replay` marks
  * a resend, which the endpoints treat the same way — the id is what dedupes, not the flag.
  */
-async function send(tap: PendingTap): Promise<{ sodas?: SodaEntry[], water?: WaterEntry[] }> {
+async function send(tap: PendingTap): Promise<TapLists> {
   if (tap.kind === 'soda') {
     return $fetch<{ sodas: SodaEntry[] }>('/api/journal/soda', { method: 'POST', body: { date: tap.date, time: tap.time, drink: tap.drink, size: tap.size, id: tap.id } })
+  }
+  if (tap.kind === 'meal') {
+    return $fetch<{ food: DayFood }>('/api/journal/meal', { method: 'POST', body: { date: tap.date, slot: tap.slot, text: tap.text } })
   }
   return $fetch<{ water: WaterEntry[] }>('/api/journal/water', { method: 'POST', body: { date: tap.date, time: tap.time, oz: tap.oz, id: tap.id } })
 }
@@ -167,12 +188,69 @@ async function send(tap: PendingTap): Promise<{ sodas?: SodaEntry[], water?: Wat
  * so the caller falls back to its failure toast.
  */
 export function enqueueTap(tap: PendingTap): boolean {
-  const list = readQueue()
-  list.push(sessionRole ? { ...tap, role: sessionRole } : tap)
+  let list = readQueue()
+  let next = sessionRole ? { ...tap, role: sessionRole } : tap
+  if (next.kind === 'meal') {
+    // One queued write per day and slot: this one takes the older one's place — and its memory
+    // of what the slot held before either of them.
+    const older = list.find(t => sameSlot(t, next as PendingMeal))
+    if (older) next = { ...next, was: older.was }
+    list = list.filter(t => t !== older)
+  }
+  list.push(next)
   writeQueue(list)
   const kept = readQueue().some(t => t.id === tap.id)
   if (kept) sync()
   return kept
+}
+
+/** A queued meal for the same day and slot, in the same kind of session. */
+function sameSlot(t: PendingTap, meal: { date: string, slot: MealSlot, role?: TapRole }): t is PendingMeal {
+  return t.kind === 'meal' && t.date === meal.date && t.slot === meal.slot && (t.role ?? null) === (meal.role ?? sessionRole ?? null)
+}
+
+/** The meal this session has queued for a slot, for the card's pending mark; null when none. */
+export function pendingMeal(date: string, slot: MealSlot): PendingMeal | null {
+  return pending.value.find((t): t is PendingMeal => t.kind === 'meal' && t.date === date && t.slot === slot) ?? null
+}
+
+/**
+ * Takes the queued meal for a slot out of the queue and hands it back — what a write of that
+ * slot does BEFORE it is sent, so no replay started meanwhile can send the older text after the
+ * newer one. The caller owns it from here: gone for good if its own write lands, replaced if its
+ * write is queued in turn (pass `was` on), put back with restoreTap if the server said no.
+ */
+export function takeMealTap(date: string, slot: MealSlot): PendingMeal | null {
+  const tap = readQueue().find((t): t is PendingMeal => mine(t) && t.kind === 'meal' && t.date === date && t.slot === slot)
+  if (!tap) return null
+  settle(tap.id)
+  return tap
+}
+
+/** Puts back a tap taken with takeMealTap, as it was. */
+export function restoreTap(tap: PendingTap) {
+  const list = readQueue()
+  if (list.some(t => t.id === tap.id)) return
+  writeQueue([...list, tap])
+  sync()
+}
+
+/**
+ * A day was just saved from its form: a queued meal on that day whose slot the form CHANGED, to
+ * a text that is not the queued one, has been overruled there — replaying it would undo the form.
+ * `food` names only the slots the form changed ('' for one it cleared); a queued meal for any
+ * other slot stays queued, and so does one whose text is what the form saved.
+ */
+export function supersedeMealTaps(date: string, food: Partial<Record<MealSlot, string>>) {
+  const stale = readQueue().filter((t): t is PendingMeal => mine(t) && t.kind === 'meal' && t.date === date && t.slot in food && (food[t.slot] ?? '').trim() !== t.text.trim())
+  if (!stale.length) return
+  writeQueue(readQueue().filter(t => !stale.some(s => s.id === t.id)))
+  sync()
+}
+
+/** Resolves once no replay is in flight (at once when none is). */
+export function flushIdle(): Promise<void> {
+  return flushing ?? Promise.resolve()
 }
 
 /** Takes one tap out of the queue (it landed, was refused for good, or was discarded). */
@@ -203,7 +281,7 @@ function tellSignedOut(toast: ReturnType<typeof useToast>, count: number) {
   toldSignedOut = true
   toast.add({
     title: `Signed out — ${count} tap${count === 1 ? '' : 's'} kept`,
-    description: 'Sign in again and they are sent with the times they were made.',
+    description: 'Sign in again and they are sent as they were made.',
     color: 'warning',
     icon: 'i-lucide-log-in',
     duration: 0,
@@ -243,7 +321,7 @@ export function flushOutbox(): Promise<void> {
         const verdict = replayVerdict(err)
         if (verdict === 'refused') {
           settle(tap.id)
-          toast.add({ title: `A queued ${tap.kind} tap was refused`, description: `${tap.date} ${tap.time}: ${extractErrorMessage(err, 'the server said no')} — it was not logged.`, color: 'warning' })
+          toast.add({ title: `A queued ${tap.kind === 'meal' ? 'meal' : `${tap.kind} tap`} was refused`, description: `${tap.date} ${tap.kind === 'meal' ? MEAL_SLOT_LABELS[tap.slot].toLowerCase() : tap.time}: ${extractErrorMessage(err, 'the server said no')} — it was not logged.`, color: 'warning' })
           handlers.onDropped?.(tap)
         }
         else if (verdict === 'retry') {
@@ -276,13 +354,29 @@ export function flushPending() {
  * entry to mirror into the day as though it had landed (its id marks it pending). Null when the
  * tap could not be kept (no storage) — the caller then shows its failure toast as before.
  */
-export function keepTap(tap: PendingTap, toast: ReturnType<typeof useToast>): SodaEntry | WaterEntry | null {
+export function keepTap(tap: Exclude<PendingTap, PendingMeal>, toast: ReturnType<typeof useToast>): SodaEntry | WaterEntry | null {
   if (!enqueueTap(tap)) return null
   const what = tap.kind === 'soda' ? 'soda' : `${tap.oz} oz of water`
   toast.add({ title: `No connection — ${what} kept`, description: `Logged for ${tap.time}; it will be sent when you're back online.`, color: 'info', icon: 'i-lucide-cloud-off' })
   return tap.kind === 'soda'
     ? { time: tap.time, drink: tap.drink, size: tap.size, id: tap.id }
     : { time: tap.time, oz: tap.oz, id: tap.id }
+}
+
+/**
+ * The same for a meal that got no answer: keeps it (in place of any older one for its slot) and
+ * says so. `label` is the slot as the card names it ("lunch"). False when it could not be kept.
+ * The journal list shows it through the overlay — the caller re-applies that (patchJournalDay).
+ */
+export function keepMealTap(tap: PendingMeal, toast: ReturnType<typeof useToast>, label: string): boolean {
+  if (!enqueueTap(tap)) return false
+  toast.add({
+    title: `No connection — ${label} kept`,
+    description: tap.text ? `"${tap.text}" will be sent when you're back online.` : `Clearing ${label} will be sent when you're back online.`,
+    color: 'info',
+    icon: 'i-lucide-cloud-off'
+  })
+  return true
 }
 
 /**

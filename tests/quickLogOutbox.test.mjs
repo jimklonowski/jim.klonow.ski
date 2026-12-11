@@ -23,9 +23,9 @@ globalThis.localStorage = {
   removeItem: k => store.delete(k)
 }
 
-const { discardTap, enqueueTap, flushOutbox, flushPending, isNoResponse, isPendingId, newTapId, replayVerdict, setOutboxSession } = await import('../app/composables/useQuickLogOutbox.ts')
+const { discardTap, enqueueTap, flushIdle, flushOutbox, flushPending, isNoResponse, isPendingId, keepMealTap, newTapId, pendingMeal, replayVerdict, restoreTap, setOutboxSession, supersedeMealTaps, takeMealTap } = await import('../app/composables/useQuickLogOutbox.ts')
 const { patchJournalDay } = await import('../app/utils/journalPatch.ts')
-const { zSodaAdd, zWaterAdd } = await import('../shared/utils/schemas.ts')
+const { zMealSet, zSodaAdd, zWaterAdd } = await import('../shared/utils/schemas.ts')
 
 const queued = () => JSON.parse(store.get('quicklog:outbox') ?? '[]').map(t => t.id)
 const NO_ANSWER = { name: 'FetchError', message: '<no response> fetch failed' }
@@ -263,4 +263,183 @@ test('a tap id is what the endpoints accept', () => {
   assert.equal(zWaterAdd.parse({ date: '2026-11-03', time: '09:00', oz: 12, id }).id, id)
   assert.throws(() => zSodaAdd.parse({ id: 'short' }), 'too short to be a tap id')
   assert.throws(() => zSodaAdd.parse({ id: 'UPPER-case-not-allowed-x' }))
+})
+
+// --- meals (audit #44 item 79): a slot of a day SET to a text; keyed by day + slot, last write wins ---
+
+const stored = () => JSON.parse(store.get('quicklog:outbox') ?? '[]')
+const meal = (id, slot, text, was = '', date = DAY) => ({ id, kind: 'meal', date, slot, text, was })
+/** A session of `role` with an empty queue; every send is recorded and answered by `answer(url, body)`. */
+function mealScene(answer = () => ({ food: {} }), role = 'owner') {
+  store.clear()
+  toasts.length = 0
+  const sent = []
+  const landed = []
+  const dropped = []
+  setOutboxSession(role, { onLanded: (tap, lists) => landed.push({ tap, lists }), onDropped: tap => dropped.push(tap) })
+  globalThis.$fetch = async (url, { body }) => {
+    sent.push({ url, body })
+    return answer(url, body)
+  }
+  return { sent, landed, dropped }
+}
+
+test('a queued meal is one per day and slot: the newest replaces the older and keeps what the slot held before', () => {
+  mealScene()
+  assert.equal(enqueueTap(meal('m1', 'lunch', 'soup', 'old lunch')), true)
+  assert.equal(enqueueTap(meal('m2', 'dinner', 'steak')), true)
+  // Typed over while still offline. The card saw "soup" in the slot, but the server holds "old lunch".
+  assert.equal(enqueueTap(meal('m3', 'lunch', 'chicken rice bowl', 'soup')), true)
+  assert.deepEqual(stored().map(t => [t.id, t.slot, t.text, t.was]), [['m2', 'dinner', 'steak', ''], ['m3', 'lunch', 'chicken rice bowl', 'old lunch']])
+  assert.equal(pendingMeal(DAY, 'lunch').id, 'm3')
+  assert.equal(pendingMeal(DAY, 'breakfast'), null)
+  assert.equal(pendingMeal('2026-11-04', 'lunch'), null, 'another day\'s slot is another slot')
+  // The same slot on another day, and a pour, are their own entries.
+  enqueueTap(meal('m4', 'lunch', 'salad', '', '2026-11-04'))
+  enqueueTap({ id: 'tap-w', kind: 'water', date: DAY, time: '12:00', oz: 12 })
+  assert.deepEqual(queued(), ['m2', 'm3', 'm4', 'tap-w'])
+  assert.ok(stored().every(t => t.role === 'owner'), 'each carries the session it was made in')
+})
+
+test('the replay sets the slot through the meal endpoint and hands the day\'s food to the page', async () => {
+  const s = mealScene((_url, body) => ({ food: { [body.slot]: body.text } }))
+  enqueueTap(meal('m1', 'lunch', 'chicken rice bowl', 'soup'))
+  enqueueTap(meal('m2', 'dinner', ''))
+  await flushOutbox()
+  assert.deepEqual(s.sent, [
+    { url: '/api/journal/meal', body: { date: DAY, slot: 'lunch', text: 'chicken rice bowl' } },
+    { url: '/api/journal/meal', body: { date: DAY, slot: 'dinner', text: '' } }
+  ])
+  // What is sent is what the endpoint takes — a clear included.
+  for (const { body } of s.sent) assert.deepEqual(zMealSet.parse(body), body)
+  assert.deepEqual(s.landed.map(l => [l.tap.id, l.lists]), [['m1', { food: { lunch: 'chicken rice bowl' } }], ['m2', { food: { dinner: '' } }]])
+  assert.deepEqual(queued(), [])
+  assert.equal(pendingMeal(DAY, 'lunch'), null)
+})
+
+test('a queued meal waits out an outage, a sign-out and a server error; only a refusal drops it, with what the slot held', async () => {
+  for (const err of [NO_ANSWER, { statusCode: 401 }, { statusCode: 503 }]) {
+    const s = mealScene(() => {
+      throw err
+    })
+    enqueueTap(meal('m1', 'lunch', 'soup', 'old lunch'))
+    await flushOutbox()
+    assert.deepEqual(queued(), ['m1'], JSON.stringify(err))
+    assert.deepEqual(s.dropped, [])
+  }
+  const s = mealScene(() => {
+    throw { statusCode: 400 }
+  })
+  enqueueTap(meal('m1', 'snack_am', 'soup', 'old snack'))
+  await flushOutbox()
+  assert.deepEqual(queued(), [])
+  assert.deepEqual(s.dropped.map(t => [t.id, t.was]), [['m1', 'old snack']])
+  assert.match(toasts.at(-1).title, /A queued meal was refused/)
+  assert.match(toasts.at(-1).description, new RegExp(`^${DAY} morning snack: `))
+})
+
+test('discarding a queued meal hands the page what to put back, without asking the server', () => {
+  const s = mealScene()
+  enqueueTap(meal('m1', 'lunch', 'soup', 'old lunch'))
+  discardTap(pendingMeal(DAY, 'lunch').id)
+  assert.deepEqual(queued(), [])
+  assert.deepEqual(s.dropped.map(t => [t.slot, t.text, t.was]), [['lunch', 'soup', 'old lunch']])
+  assert.deepEqual(s.sent, [])
+})
+
+test('a write of the slot takes the queued meal out first, and puts it back only if told to', async () => {
+  const s = mealScene()
+  enqueueTap(meal('m1', 'lunch', 'soup', 'old lunch'))
+  enqueueTap(meal('m2', 'dinner', 'steak'))
+  assert.equal(takeMealTap(DAY, 'breakfast'), null)
+  const held = takeMealTap(DAY, 'lunch')
+  assert.deepEqual([held.id, held.was], ['m1', 'old lunch'])
+  assert.deepEqual(queued(), ['m2'])
+  assert.equal(pendingMeal(DAY, 'lunch'), null)
+  // A replay started now cannot send the older lunch after the newer one.
+  await flushOutbox()
+  assert.deepEqual(s.sent.map(x => x.body.slot), ['dinner'])
+  // The server refused the newer write: the older one is still the one to send.
+  restoreTap(held)
+  assert.deepEqual(queued(), ['m1'])
+  assert.equal(pendingMeal(DAY, 'lunch').text, 'soup')
+  restoreTap(held)
+  assert.deepEqual(queued(), ['m1'], 'not twice')
+  // flushIdle: resolves at once with nothing in flight, and only after a replay that is.
+  await flushIdle()
+  let release
+  globalThis.$fetch = () => new Promise((resolve) => {
+    release = () => resolve({ food: {} })
+  })
+  const order = []
+  const flight = flushOutbox().then(() => order.push('flush'))
+  const idle = flushIdle().then(() => order.push('idle'))
+  await settled()
+  assert.deepEqual(order, [], 'both wait on the request')
+  release()
+  await Promise.all([flight, idle])
+  assert.deepEqual(order.sort(), ['flush', 'idle'])
+  assert.deepEqual(queued(), [])
+})
+
+test('keepMealTap queues the write in place of the older one and says which meal was kept', () => {
+  mealScene()
+  const toast = { add: t => toasts.push(t) }
+  assert.equal(keepMealTap(meal('m1', 'lunch', 'soup', 'old lunch'), toast, 'lunch'), true)
+  assert.equal(toasts.at(-1).title, 'No connection — lunch kept')
+  assert.match(toasts.at(-1).description, /^"soup" will be sent/)
+  assert.equal(keepMealTap(meal('m2', 'lunch', '', 'soup'), toast, 'lunch'), true)
+  assert.match(toasts.at(-1).description, /^Clearing lunch will be sent/)
+  assert.deepEqual(stored().map(t => [t.id, t.text, t.was]), [['m2', '', 'old lunch']])
+  // Nowhere to keep it: false, and nothing said — the caller's failure toast stands.
+  const said = toasts.length
+  const setItem = localStorage.setItem
+  localStorage.setItem = () => {
+    throw new Error('QuotaExceededError')
+  }
+  try {
+    assert.equal(keepMealTap(meal('m3', 'dinner', 'steak'), toast, 'dinner'), false)
+    assert.equal(toasts.length, said)
+  }
+  finally {
+    localStorage.setItem = setItem
+  }
+})
+
+test('a day saved from its form overrules only the queued meals whose slots the form changed', () => {
+  mealScene()
+  enqueueTap(meal('m1', 'breakfast', 'oats'))
+  enqueueTap(meal('m2', 'lunch', 'soup'))
+  enqueueTap(meal('m3', 'dinner', 'steak'))
+  enqueueTap(meal('m4', 'lunch', 'salad', '', '2026-11-04'))
+  enqueueTap({ id: 'tap-w', kind: 'water', date: DAY, time: '12:00', oz: 12 })
+  // The form changed lunch to something else, cleared dinner, and re-typed breakfast as it was
+  // queued (spacing aside). Breakfast is still to be sent; lunch and dinner would undo the form.
+  supersedeMealTaps(DAY, { breakfast: ' oats ', lunch: 'chicken rice bowl', dinner: '' })
+  assert.deepEqual(queued(), ['m1', 'm4', 'tap-w'])
+  // A save that changed no meal slot names none, and drops nothing.
+  supersedeMealTaps(DAY, {})
+  supersedeMealTaps('2026-11-04', { dinner: 'pasta' })
+  assert.deepEqual(queued(), ['m1', 'm4', 'tap-w'])
+})
+
+test('a meal queued by the owner is neither shown, replaced, taken nor overruled in a demo session', async () => {
+  mealScene(undefined, 'owner')
+  enqueueTap(meal('m1', 'lunch', 'soup'))
+  const sent = []
+  setOutboxSession('demo', {})
+  globalThis.$fetch = async (url, { body }) => {
+    sent.push(body)
+    return { food: {} }
+  }
+  assert.equal(pendingMeal(DAY, 'lunch'), null)
+  assert.equal(takeMealTap(DAY, 'lunch'), null)
+  supersedeMealTaps(DAY, { lunch: 'something else' })
+  enqueueTap(meal('m2', 'lunch', 'demo lunch'))
+  assert.deepEqual(queued(), ['m1', 'm2'], 'the demo meal sits beside the owner\'s, not in its place')
+  await flushOutbox()
+  assert.deepEqual(sent.map(b => b.text), ['demo lunch'])
+  assert.deepEqual(queued(), ['m1'])
+  setOutboxSession('owner', {})
+  assert.equal(pendingMeal(DAY, 'lunch').text, 'soup')
 })

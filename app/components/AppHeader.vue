@@ -95,18 +95,22 @@ if (role.value === 'owner' || role.value === 'demo') {
   const dayOf = (tap: PendingTap) => journal.data.value?.find(e => e.date === tap.date)
   const holds = (tap: PendingTap) => {
     const day = dayOf(tap)
+    // A meal is held when its slot reads its text (audit #44 item 79); a tap, by its id.
+    if (tap.kind === 'meal') return (day?.food?.[tap.slot] ?? '') === tap.text
     const list: Array<{ id?: string }> = (tap.kind === 'soda' ? day?.sodas : day?.water) ?? []
     return list.some(e => e.id === tap.id)
   }
-  const mirror = (tap: PendingTap, lists: { sodas?: SodaEntry[], water?: WaterEntry[] }) => {
+  type Landed = { sodas?: SodaEntry[], water?: WaterEntry[], food?: JournalEntry['food'] }
+  const mirror = (tap: PendingTap, lists: Landed) => {
     if (lists.sodas) patchJournalDay(journal.data, tap.date, { sodas: lists.sodas })
     if (lists.water) patchJournalDay(journal.data, tap.date, { water: lists.water })
+    if (lists.food) patchJournalDay(journal.data, tap.date, { food: lists.food })
   }
   // On a cold start the replay runs before the journal list (fetched by the browser after mount)
   // has arrived. A tap that lands in that gap has no list to be mirrored into, is out of the queue
   // by the time the list comes, and the list — asked for a moment before the tap landed — may not
   // hold it either: the day read one short until the next refresh. Such taps wait here.
-  const early: Array<{ tap: PendingTap, lists: { sodas?: SodaEntry[], water?: WaterEntry[] } }> = []
+  const early: Array<{ tap: PendingTap, lists: Landed }> = []
   useQuickLogOutbox(role.value, {
     onLanded(tap, lists) {
       if (journal.data.value == null) early.push({ tap, lists })
@@ -117,7 +121,12 @@ if (role.value === 'owner' || role.value === 'demo') {
     onDropped(tap) {
       const day = dayOf(tap)
       if (!day || !holds(tap)) return
-      if (tap.kind === 'soda') patchJournalDay(journal.data, tap.date, { sodas: (day.sodas ?? []).filter(e => e.id !== tap.id) })
+      if (tap.kind === 'meal') {
+        // The slot goes back to what it held before the meal was queued; a slot something else
+        // has written since (it no longer reads the queued text) was left alone above.
+        patchJournalDay(journal.data, tap.date, { food: withSlot(day.food, tap.slot, tap.was) })
+      }
+      else if (tap.kind === 'soda') patchJournalDay(journal.data, tap.date, { sodas: (day.sodas ?? []).filter(e => e.id !== tap.id) })
       else patchJournalDay(journal.data, tap.date, { water: (day.water ?? []).filter(e => e.id !== tap.id) })
     }
   })

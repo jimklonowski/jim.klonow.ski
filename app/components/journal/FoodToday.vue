@@ -101,6 +101,25 @@
             :text="row.text"
             @replace="pairSlot(row.slot, $event)"
           />
+          <!-- A meal kept while offline (audit #44 item 79): shown as logged, marked, and its ✕
+               takes it out of the outbox — the slot then reads what it did before. -->
+          <template v-if="pendingMeal(today, row.slot)">
+            <span
+              class="text-meta text-muted whitespace-nowrap"
+              title="Kept while offline — sent when you're back online"
+              data-meal-pending
+            >⏳ pending</span>
+            <button
+              type="button"
+              class="text-meta text-faint hover:text-danger cursor-pointer tap [--tap-y:0.1875rem]"
+              title="Discard — it has not been sent"
+              :aria-label="`Discard the unsent ${row.fullLabel.toLowerCase()}`"
+              data-discard-tap
+              @click="discardTap(pendingMeal(today, row.slot)?.id)"
+            >
+              ✕
+            </button>
+          </template>
           <!-- A second snack in the same gap, logged as "<text> + …" (figures = the parts' sum). -->
           <button
             v-if="!readonly && row.snack"
@@ -155,6 +174,25 @@
           >
             <span class="truncate min-w-0">{{ f.text }}</span>
           </button>
+          <!-- A meal kept while offline (audit #44 item 79): shown as logged, marked, and its ✕
+               takes it out of the outbox — the slot then reads what it did before. -->
+          <template v-if="pendingMeal(today, row.slot)">
+            <span
+              class="text-meta text-muted whitespace-nowrap"
+              title="Kept while offline — sent when you're back online"
+              data-meal-pending
+            >⏳ clear pending</span>
+            <button
+              type="button"
+              class="text-meta text-faint hover:text-danger cursor-pointer tap [--tap-y:0.1875rem]"
+              title="Discard — it has not been sent"
+              :aria-label="`Discard the unsent ${row.fullLabel.toLowerCase()}`"
+              data-discard-tap
+              @click="discardTap(pendingMeal(today, row.slot)?.id)"
+            >
+              ✕
+            </button>
+          </template>
         </div>
         <span
           v-else-if="!row.snack"
@@ -307,6 +345,7 @@ import {
 } from '#shared/utils/nutrition'
 import { FAVORITE_MEAL_DAYS, favoritesBySlot, type FavoriteMeal } from '#shared/utils/repeats'
 import { PROFILE_FIELDS } from '#shared/utils/profile'
+import { discardTap, flushIdle, flushPending, isNoResponse, keepMealTap, newTapId, pendingMeal, restoreTap, takeMealTap } from '~/composables/useQuickLogOutbox'
 import { proteinTargetFor, proteinTargetNote } from '#shared/utils/proteinTarget'
 
 const props = withDefaults(defineProps<{
@@ -507,17 +546,31 @@ async function pairSlot(slot: MealSlot, text: string) {
   await writeSlot(slot, text, true)
 }
 
-/** The one write for today's slot, mirrored locally; `matched` says the text was swapped for a meal that has figures. */
+/**
+ * The one write for today's slot, mirrored locally; `matched` says the text was swapped for a meal that has figures.
+ *
+ * With no network the write is kept in the outbox (audit #44 item 79) and the slot shows it,
+ * marked pending, until it is sent. A slot has at most one queued write, the newest: the one
+ * already queued for it is taken out BEFORE this write is sent — after any replay in flight has
+ * finished — so an older text can never land after this one. It is gone for good when this write
+ * lands, replaced when this one is queued in its turn, and put back if the server refuses this one.
+ */
 async function writeSlot(slot: MealSlot, text: string, matched: boolean) {
   if (saving.value) return
   saving.value = true
   const date = today.value
+  // What the server is known to hold for the slot: under a queued write, what that one replaced.
+  const shown = todayEntry.value?.food?.[slot] ?? ''
+  await flushIdle()
+  const held = takeMealTap(date, slot)
   try {
     const { food } = await $fetch<{ food: Partial<Record<MealSlot, string>> }>('/api/journal/meal', {
       method: 'POST',
       body: { date, slot, text }
     })
     applyFoodLocally(date, food)
+    // The server is answering: send whatever the outbox is still holding.
+    flushPending()
     // Only this slot's own input closes: a chip tapped on another row leaves a draft being typed.
     if (editing.value === slot) editing.value = null
     if (matched) {
@@ -528,6 +581,18 @@ async function writeSlot(slot: MealSlot, text: string, matched: boolean) {
     await refreshNuxtData('overview')
   }
   catch (err) {
+    // No answer at all (offline): keep the write and show it as logged, pending.
+    const label = MEAL_SLOT_LABELS[slot].toLowerCase()
+    if (isNoResponse(err) && keepMealTap({ id: newTapId(), kind: 'meal', date, slot, text, was: held ? held.was : shown }, toast, label)) {
+      // Re-reads the day through the overlay, which now carries the queued text.
+      patchJournalDay(data, date, {})
+      if (editing.value === slot) editing.value = null
+      return
+    }
+    if (held) {
+      restoreTap(held)
+      patchJournalDay(data, date, {})
+    }
     toast.add({ title: 'Failed to log the meal', description: extractErrorMessage(err, 'Unknown error'), color: 'error' })
   }
   finally {

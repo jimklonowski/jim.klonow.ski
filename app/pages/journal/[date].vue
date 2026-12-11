@@ -960,7 +960,7 @@
 <script setup lang="ts">
 import { KNOWN_COMPOUNDS, DOSE_UNITS, INJECTION_SITES, SODA_SIZES, blankEntry, blankSoda, blankWater, canonicalCompound, compoundSpellings, copyDoses, doseDefaults, lastSoda, withoutBlankRows } from '~/data/journal'
 import type { PeptideEntry, ReconstitutionEntry, SodaEntry, WaterEntry } from '~/data/journal'
-import { newTapId } from '~/composables/useQuickLogOutbox'
+import { newTapId, supersedeMealTaps } from '~/composables/useQuickLogOutbox'
 import { WATER_DEFAULT_CUP_OZ, WATER_MAX_OZ_PER_ENTRY, waterSetting } from '#shared/utils/water'
 import { DRINK_GROUPS, drinkCounting, hydrationDrinkNote, hydrationOz, hydrationParts } from '#shared/utils/drinks'
 import {
@@ -1523,6 +1523,13 @@ const { run: runSave, pending: saving } = useSaveAction(async () => {
   // fails, or the move below does, the form stays as it is, and a second save against the OLD
   // base added every drink and pour of this one again (audit #44 item 2).
   loadedBase.value = sentBase
+  // A meal still waiting in the outbox for this day (logged on the hub with no network) whose
+  // slot this form CHANGED is overruled here: replayed later, it would put the older text back
+  // over what was just saved (audit #44 item 79). A slot the form left as it loaded is not named
+  // — the form opened with the queued text in it (the list carries the outbox), the server kept
+  // its own value for an unchanged slot, and the queued meal still has to be sent.
+  const changedSlots = MEAL_SLOTS.filter(slot => (food[slot] ?? '').trim() !== (loadedFood[slot] ?? '').trim())
+  supersedeMealTaps(payload.date, Object.fromEntries(changedSlots.map(slot => [slot, food[slot] ?? ''])))
   if (moving) await $fetch('/api/journal/move', { method: 'POST', body: { from, to, replace: targetEntry.value != null } })
   if (paired.length) {
     toast.add({ title: 'Meals matched to ones with figures', description: `Saved as ${paired.join(', ')}. Edit the field if that was wrong.`, color: 'info', icon: 'i-lucide-link' })
