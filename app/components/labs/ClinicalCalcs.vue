@@ -16,7 +16,11 @@
         class="border border-line-soft bg-raised px-3 py-2.5"
       >
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-row text-hi">{{ r.label }}</span>
+          <span class="text-row text-hi">{{ r.label }}<span
+            v-if="r.carriedFrom"
+            class="ml-2 text-label text-faint whitespace-nowrap"
+            data-calc-carried
+          >from {{ formatDate(r.carriedFrom) }}</span></span>
           <span
             v-if="r.value != null"
             class="num-display text-figure leading-none"
@@ -56,13 +60,13 @@
       </div>
     </div>
     <p class="mt-1.5 text-micro text-faint leading-normal">
-      Desk arithmetic from the draw, the profile's date of birth and the schedule: PSA ×2 while on a 5-ARI, FIB-4 (age, AST, ALT, platelets), CKD-EPI 2012 cystatin C eGFR. Not stored; never written by a model.
+      Desk arithmetic from the draw, the profile's date of birth and the schedule: PSA ×2 while on a 5-ARI, FIB-4 (age, AST, ALT, platelets), CKD-EPI 2012 cystatin C eGFR. A figure this draw did not measure is read from the newest earlier draw — PSA and cystatin C up to {{ CALC_CARRY_DAYS.psa }} days back, AST, ALT and platelets up to {{ CALC_CARRY_DAYS.ast }} — and dated. Not stored; never written by a model.
     </p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { clinicalCalcs, fiveAriOn, type CalcDraw } from '#shared/utils/clinicalCalcs'
+import { CALC_CARRY_DAYS, clinicalCalcs, fiveAriOn, type CalcDraw } from '#shared/utils/clinicalCalcs'
 import type { CaveatSpan } from '#shared/utils/labNotes'
 
 // The clinical calculators (audit #43 item 77) for the viewed draw: /labs under the planned
@@ -81,7 +85,10 @@ const props = defineProps<{
 
 // fiveAriOn reads the whole unbroken stretch on the drug: the span in force alone restarted the
 // clock at every dose or cadence change (audit #44 item 21).
-const rows = computed(() => clinicalCalcs(props.draws, props.draw, { birthDate: props.birthDate, fiveAri: date => fiveAriOn(props.spans, date) }))
+// No draw orders everything, so an input this draw lacks is carried from the newest earlier
+// draw inside its window and dated (audit #44 item 80) — the card used to drop the PSA rows on
+// every draw without a PSA and read "needs AST, ALT" on a CBC-only check.
+const rows = computed(() => clinicalCalcs(props.draws, props.draw, { birthDate: props.birthDate, fiveAri: date => fiveAriOn(props.spans, date), carry: true }))
 
 function toneClass(tone: string) {
   return tone === 'danger' ? 'text-danger' : tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-accent' : 'text-muted'

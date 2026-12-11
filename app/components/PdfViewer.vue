@@ -22,7 +22,7 @@
             class="tui-btn"
             :aria-pressed="zoomed"
             data-pdf-zoom
-            @click="zoomed = !zoomed"
+            @click="toggleZoom"
           >
             {{ zoomed ? 'FIT' : 'ZOOM 2×' }}
           </button>
@@ -67,9 +67,67 @@ const status = ref('')
 const file = shallowRef<File | null>(null)
 const canShare = computed(() => !!file.value && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file.value] }))
 
-let handle: { destroy: () => void } | null = null
+let handle: { destroy: () => void, resize: (width: number) => void } | null = null
 // Each open gets a number; a load that finishes after the sheet closed or moved on is dropped.
 let run = 0
+
+/** The width a page is drawn at: the sheet's, less its padding. */
+const pageWidth = (el: HTMLElement) => Math.max(280, el.clientWidth - 16)
+
+// ZOOM draws the pages again at twice the width (pdfRender.ts `resize`) — it used to stretch the
+// fit-width pixels, which blurred exactly the small print a zoom is for (audit #44 item 80). The
+// view stays on what it was showing: the same height down the document, and the middle across.
+//
+// The redraw answers to the sheet's own size, watched, and not to the click: the sheet is inside
+// the modal's slot, and its new width is not in the page yet when the click handler's nextTick
+// comes round (measured — the redraw ran at the old width, one press late). The same watch
+// covers a turned phone and a resized window.
+let keepView: number | null = null
+function toggleZoom() {
+  const box = scroller.value
+  keepView = box && box.scrollHeight > 0 ? box.scrollTop / box.scrollHeight : null
+  zoomed.value = !zoomed.value
+}
+// A drag of the window edge is many sizes in a row: only the one it settles on is drawn. The
+// view is put back at every size on the way and let go once they stop coming — the first size
+// after a zoom is not always the last (under reduced motion main.css gives every change a
+// 0.01 ms transition, and the sheet is seen once part-way there).
+const redraw = useDebounceFn(() => {
+  keepView = null
+  if (sheet.value) handle?.resize(pageWidth(sheet.value))
+}, 120)
+useResizeObserver(sheet, () => {
+  const box = scroller.value
+  if (box && keepView != null) {
+    box.scrollTop = keepView * box.scrollHeight
+    box.scrollLeft = Math.max(0, (box.scrollWidth - box.clientWidth) / 2)
+  }
+  void redraw()
+})
+
+// The phone's back gesture (and the browser's back button) closes the sheet. A full-screen sheet
+// reads as a page, and back used to leave the page under it — from the home-screen app, straight
+// out of /labs. So an open sheet is one step of history at the same address: back takes that
+// step and the sheet shuts; shut by its own ✕, the sheet takes the step back itself. The state
+// vue-router keeps on the entry is carried over, so the router reads the step as the same page.
+const HISTORY_MARK = 'pdfViewer'
+let pushed = false
+function pushEntry() {
+  if (pushed) return
+  history.pushState({ ...history.state, [HISTORY_MARK]: true }, '')
+  pushed = true
+}
+function dropEntry() {
+  if (!pushed) return
+  pushed = false
+  if (history.state?.[HISTORY_MARK]) history.back()
+}
+useEventListener('popstate', () => {
+  if (!pushed) return
+  // Back was pressed: the entry is already gone.
+  pushed = false
+  open.value = false
+})
 
 function reset() {
   run++
@@ -104,7 +162,7 @@ async function load(src: string) {
     await pdf.renderInto({
       container: el,
       scroller: box,
-      width: Math.max(280, el.clientWidth - 16),
+      width: pageWidth(el),
       cancelled: () => mine !== run,
       onError: (page) => {
         if (mine === run) status.value = `${pages} · page ${page} could not be drawn`
@@ -118,7 +176,13 @@ async function load(src: string) {
 
 watch([open, () => props.src], ([isOpen, src]) => {
   reset()
-  if (isOpen && src) void load(src)
+  if (isOpen && src) {
+    pushEntry()
+    void load(src)
+  }
+  else {
+    dropEntry()
+  }
 })
 
 async function share() {
@@ -131,5 +195,6 @@ async function share() {
   }
 }
 
+// Not dropEntry: an unmount is a navigation already under way, and a step back would fight it.
 onBeforeUnmount(reset)
 </script>

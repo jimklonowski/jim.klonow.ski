@@ -139,6 +139,11 @@ export function egfrCystatin(cystatinC: number, age: number, female = false): nu
 export interface ClinicalCalc {
   key: 'psa_adjusted' | 'psa_velocity' | 'fib4' | 'egfr_cystatin'
   label: string
+  /**
+   * Set when an input was carried from an earlier draw: the date of the OLDEST reading the figure
+   * rests on. Absent when every input is the viewed draw's own.
+   */
+  carriedFrom?: string
   /** The figure as text, or null when an input is missing (then `missing` says which). */
   value: string | null
   unit: string
@@ -162,6 +167,51 @@ export interface CalcContext {
   /** The 5-ARI course covering `date` (fiveAriOn over the schedule's spans), or null when none. */
   fiveAri: (date: string) => FiveAriCourse | null
   female?: boolean
+  /**
+   * Read an input the viewed draw lacks from the newest earlier draw that has it, inside the
+   * marker's window (CALC_CARRY_DAYS), and date it. Off unless asked for: the labs summary is
+   * about one draw and must not be handed another draw's PSA as this one's.
+   */
+  carry?: boolean
+}
+
+/**
+ * How old a carried input may be, in days before the viewed draw (audit #44 item 80). No draw
+ * orders everything: PSA and cystatin C come about once a year, and a CBC-only check has
+ * platelets but no AST or ALT — so on most draws a calculator read "needs …" or was not listed
+ * at all, while the figure it wanted sat on the draw before. PSA and cystatin C move slowly and
+ * are drawn rarely: a year. The liver enzymes and platelets move with training and illness: the
+ * FIB-4 parts may be at most three months old.
+ */
+export const CALC_CARRY_DAYS: Readonly<Record<string, number>> = { psa: 365, cystatin_c: 365, ast: 90, alt: 90, platelets: 90 }
+
+/** One input as a calculator reads it: its value, the draw it came from, and whether that is an earlier draw. */
+export interface CalcInput {
+  value: number
+  date: string
+  carried: boolean
+}
+
+/**
+ * `key` as of `draw`: the draw's own reading, or — with `carry` — the newest earlier one no
+ * older than the marker's window. Null when neither exists.
+ */
+export function calcInput(draws: readonly CalcDraw[], draw: CalcDraw, key: string, carry = false): CalcInput | null {
+  const own = draw.markers[key]
+  if (own != null) return { value: own, date: draw.date, carried: false }
+  const days = CALC_CARRY_DAYS[key]
+  if (!carry || days == null) return null
+  const earlier = draws
+    .filter(d => d.date < draw.date && d.markers[key] != null && diffDays(d.date, draw.date) <= days)
+    .sort((a, b) => b.date.localeCompare(a.date))[0]
+  return earlier ? { value: earlier.markers[key]!, date: earlier.date, carried: true } : null
+}
+
+/** " (2026-10-17)" after a carried input, nothing after the viewed draw's own. */
+const dated = (input: CalcInput) => (input.carried ? ` (${input.date})` : '')
+/** The oldest date among carried inputs, for `carriedFrom`; undefined when none was carried. */
+function oldestCarried(...inputs: Array<CalcInput | null>): string | undefined {
+  return inputs.filter((i): i is CalcInput => i != null && i.carried).map(i => i.date).sort()[0]
 }
 
 /** Days on the 5-ARI as of `date`; null when not on one, or on one with no start date on file. */
@@ -173,39 +223,44 @@ function daysOnFiveAri(ctx: CalcContext, date: string): number | null {
 const fmt = (n: number) => Number(n.toFixed(2)).toString()
 
 /**
- * Every calculator as of `draw` (the viewed one), reading earlier draws only for the PSA
- * velocity. A calculator with an input missing is still listed, saying what it needs.
+ * Every calculator as of `draw` (the viewed one), reading earlier draws for the PSA velocity
+ * and — with `ctx.carry` — for an input the viewed draw lacks (calcInput). Each figure is
+ * computed for the day its reading was taken: the 5-ARI question and the age are asked of that
+ * date, not of the viewed draw's. A calculator with an input missing is still listed, saying
+ * what it needs.
  */
 export function clinicalCalcs(draws: readonly CalcDraw[], draw: CalcDraw, ctx: CalcContext): ClinicalCalc[] {
-  const age = ageOn(ctx.birthDate, draw.date)
-  const m = draw.markers
+  const input = (key: string) => calcInput(draws, draw, key, ctx.carry)
   const out: ClinicalCalc[] = []
 
   // PSA
-  if (m.psa != null) {
-    const on = ctx.fiveAri(draw.date) != null
+  const psa = input('psa')
+  if (psa) {
+    const on = ctx.fiveAri(psa.date) != null
     // Null on the drug too, when its start is not on the schedule — which the protocol page
     // defines as long-standing, since before the records began. No count is printed then (it read
     // "20,000 days into a 5-ARI", counted from the placeholder date) and the reading is not
     // called early.
-    const daysOn = daysOnFiveAri(ctx, draw.date)
+    const daysOn = daysOnFiveAri(ctx, psa.date)
     const early = daysOn != null && daysOn < FIVE_ARI_SETTLE_DAYS
     const undated = on && daysOn == null
-    const adjusted = psaAdjusted({ date: draw.date, value: m.psa, onFiveAri: on })
+    const adjusted = psaAdjusted({ date: psa.date, value: psa.value, onFiveAri: on })
+    const measured = `${fmt(psa.value)} measured${psa.carried ? ` ${psa.date}` : ''}`
     out.push({
       key: 'psa_adjusted',
       label: 'PSA, adjusted',
       value: fmt(adjusted),
       unit: 'ng/mL',
+      carriedFrom: oldestCarried(psa),
       inputs: !on
-        ? `${fmt(m.psa)} measured, no 5-ARI on the schedule that day`
+        ? `${measured}, no 5-ARI on the schedule that day`
         : undated
-          ? `${fmt(m.psa)} measured on a long-standing 5-ARI (no start date on the schedule) × ${FIVE_ARI_PSA_FACTOR}`
-          : `${fmt(m.psa)} measured ${daysOn} days into a 5-ARI × ${FIVE_ARI_PSA_FACTOR}`,
+          ? `${measured} on a long-standing 5-ARI (no start date on the schedule) × ${FIVE_ARI_PSA_FACTOR}`
+          : `${measured} ${daysOn} days into a 5-ARI × ${FIVE_ARI_PSA_FACTOR}`,
       reading: `${adjusted > PSA_REFERRAL ? `over ${PSA_REFERRAL.toFixed(1)} — the conventional urology referral line` : adjusted > 2.5 ? 'above 2.5 — worth a velocity read and a repeat' : 'under 2.5'}${early ? `; under ${FIVE_ARI_SETTLE_DAYS} days on the drug the halving is incomplete, so the ×2 overstates` : ''}`,
       tone: adjusted > PSA_REFERRAL ? 'danger' : adjusted > 2.5 ? 'warn' : 'ok'
     })
-    const series = draws.filter(d => d.markers.psa != null && d.date <= draw.date).map(d => ({ date: d.date, value: d.markers.psa!, onFiveAri: ctx.fiveAri(d.date) != null }))
+    const series = draws.filter(d => d.markers.psa != null && d.date <= psa.date).map(d => ({ date: d.date, value: d.markers.psa!, onFiveAri: ctx.fiveAri(d.date) != null }))
     const v = psaVelocity(series)
     if (v) {
       // Across the drug's start, or with the later reading still early on it, the two are not
@@ -218,6 +273,7 @@ export function clinicalCalcs(draws: readonly CalcDraw[], draw: CalcDraw, ctx: C
         label: 'PSA velocity',
         value: `${v.perYear > 0 ? '+' : ''}${fmt(v.perYear)}`,
         unit: 'ng/mL/yr',
+        carriedFrom: oldestCarried(psa),
         inputs: `${fmt(psaAdjusted(v.from))} (${v.from.date}${v.from.onFiveAri ? ', ×2' : ''}) → ${fmt(psaAdjusted(v.to))} (${v.to.date}${v.to.onFiveAri ? ', ×2' : ''})`,
         reading: unsettled
           ? `${straddles ? 'the pair straddles the 5-ARI start' : 'the later reading is early on the 5-ARI'} — the ×2 is not yet exact, so this is not a follow-up trigger; read the velocity again once two on-treatment readings are ${FIVE_ARI_SETTLE_DAYS}+ days in`
@@ -231,33 +287,43 @@ export function clinicalCalcs(draws: readonly CalcDraw[], draw: CalcDraw, ctx: C
   }
 
   // FIB-4
-  if (m.ast != null || m.alt != null || m.platelets != null) {
-    const have = m.ast != null && m.alt != null && m.platelets != null
-    const value = have && age != null ? fib4(age, m.ast!, m.alt!, m.platelets!) : null
+  const ast = input('ast')
+  const alt = input('alt')
+  const platelets = input('platelets')
+  if (ast || alt || platelets) {
+    // The age on the day of the newest part: the viewed draw's, unless every part was carried.
+    const age = ageOn(ctx.birthDate, [ast, alt, platelets].filter(i => i != null).map(i => i.date).sort().at(-1)!)
+    const value = ast && alt && platelets && age != null ? fib4(age, ast.value, alt.value, platelets.value) : null
     const band = value != null && age != null ? fib4Band(value, age) : null
-    out.push(value != null && band
+    out.push(value != null && band && ast && alt && platelets
       ? {
           key: 'fib4',
           label: 'FIB-4',
           value: fmt(value),
           unit: '',
-          inputs: `age ${age} × AST ${m.ast} / (platelets ${m.platelets} × √ALT ${m.alt})`,
+          carriedFrom: oldestCarried(ast, alt, platelets),
+          inputs: `age ${age} × AST ${ast.value}${dated(ast)} / (platelets ${platelets.value}${dated(platelets)} × √ALT ${alt.value}${dated(alt)})`,
           reading: band === 'low' ? 'under 1.3 — advanced fibrosis unlikely; the liver baseline an oral anabolic wants' : band === 'high' ? 'over 2.67 — advanced fibrosis likely; imaging before any oral anabolic' : 'indeterminate (1.3–2.67) — not a clean baseline; elastography settles it',
           tone: band === 'low' ? 'ok' : band === 'high' ? 'danger' : 'warn'
         }
-      : { key: 'fib4', label: 'FIB-4', value: null, unit: '', inputs: '', reading: '', tone: 'muted', missing: age == null ? 'needs the date of birth on the profile' : `needs AST, ALT and platelets on one draw (missing ${['ast', 'alt', 'platelets'].filter(k => m[k] == null).join(', ')})` })
+      : { key: 'fib4', label: 'FIB-4', value: null, unit: '', inputs: '', reading: '', tone: 'muted', missing: age == null ? 'needs the date of birth on the profile' : `needs AST, ALT and platelets ${ctx.carry ? `within ${CALC_CARRY_DAYS.ast} days of this draw` : 'on one draw'} (missing ${[['AST', ast], ['ALT', alt], ['platelets', platelets]].filter(([, i]) => i == null).map(([name]) => name).join(', ')})` })
   }
 
   // eGFR from cystatin C
-  if (m.cystatin_c != null) {
-    const value = age != null ? egfrCystatin(m.cystatin_c, age, ctx.female) : null
+  const cystatin = input('cystatin_c')
+  if (cystatin) {
+    const age = ageOn(ctx.birthDate, cystatin.date)
+    const value = age != null ? egfrCystatin(cystatin.value, age, ctx.female) : null
+    // The creatinine figure to set it against is the one from the same blood.
+    const creatinineEgfr = draws.find(d => d.date === cystatin.date)?.markers.egfr ?? (cystatin.carried ? null : draw.markers.egfr)
     out.push(value != null
       ? {
           key: 'egfr_cystatin',
           label: 'eGFR (cystatin C)',
           value: fmt(value),
           unit: 'mL/min/1.73m²',
-          inputs: `cystatin C ${m.cystatin_c} mg/L, age ${age}, CKD-EPI 2012${m.egfr != null ? ` · creatinine eGFR read ${m.egfr}` : ''}`,
+          carriedFrom: oldestCarried(cystatin),
+          inputs: `cystatin C ${cystatin.value} mg/L${dated(cystatin)}, age ${age}, CKD-EPI 2012${creatinineEgfr != null ? ` · creatinine eGFR read ${creatinineEgfr}` : ''}`,
           reading: value >= 90 ? 'normal filtration — a creatinine eGFR below this is muscle and creatine, not kidney' : value >= 60 ? 'mildly reduced (60–89)' : 'under 60 — chronic kidney disease range if sustained',
           tone: value >= 90 ? 'ok' : value >= 60 ? 'warn' : 'danger'
         }

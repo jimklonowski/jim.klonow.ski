@@ -545,7 +545,7 @@ import { diffDays, shiftDays } from '#shared/utils/dates'
 import { protocolOn } from '#shared/utils/drawLedger'
 import { TIMING_CAVEAT, drawTimingChips } from '#shared/utils/drawTimingView'
 import { foldCurrent } from '#shared/utils/estradiol'
-import { hctDraws, ladderRung, phlebotomyEffects, rungAction, transitionalWindows } from '#shared/utils/hematocrit'
+import { PHLEBOTOMY_AFTER_MAX_DAYS, afterReading, hctDraws, ladderRung, phlebotomyEffects, rungAction, transitionalWindows } from '#shared/utils/hematocrit'
 import { isCensored } from '#shared/utils/labNotes'
 import { printedRangeNote, readingOn, readingRangeText, readingValueText } from '#shared/utils/labReadings'
 import { CURRENT_WINDOW_DAYS, currentReadings, entriesAsOf } from '#shared/utils/labsTimeline'
@@ -734,7 +734,7 @@ const rungLine = computed(() => {
     : `Latest hematocrit ${last.hematocrit} % (${formatDate(last.date, 'monthDay')}), under the ladder's first rung (50).`
 })
 const phlebRows = computed(() => phlebotomyEffects((phlebData.value ?? []).filter(p => p.date <= asOf.value), hct.value).map(e => ({
-  text: `${formatDate(e.phlebotomy.date, 'monthDay')}: ${e.phlebotomy.kind === 'donation' ? 'blood donation' : 'therapeutic phlebotomy'}${e.phlebotomy.ml ? `, ${e.phlebotomy.ml} mL` : ''}${e.hctDelta != null ? ` — Hct ${e.before!.value} → ${e.after!.value} (${e.hctDelta > 0 ? '+' : ''}${e.hctDelta})` : e.before ? ` — Hct ${e.before.value} before, no draw since` : ''}.`
+  text: `${formatDate(e.phlebotomy.date, 'monthDay')}: ${e.phlebotomy.kind === 'donation' ? 'blood donation' : 'therapeutic phlebotomy'}${e.phlebotomy.ml ? `, ${e.phlebotomy.ml} mL` : ''}${e.hctDelta != null ? ` — Hct ${e.before!.value} → ${e.after!.value} (${e.hctDelta > 0 ? '+' : ''}${e.hctDelta})` : e.before ? ` — Hct ${e.before.value} before, ${afterReading(e, asOf.value) === 'missed' ? `no draw within ${PHLEBOTOMY_AFTER_MAX_DAYS / 7} weeks after` : 'no draw since'}` : ''}.`
 })))
 const donationHold = computed(() => donationDeferral(cycles.value, asOf.value))
 const donationDeferred = computed(() => donationHold.value?.active === true)

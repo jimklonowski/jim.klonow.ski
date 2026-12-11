@@ -52,6 +52,8 @@ export interface MarkerCell {
   bound: BoundKind | null
   /** A per-reading note (a different assay or lab) rides on this value. */
   noted: boolean
+  /** That note's text, for the cell to say on a tap; null when the cell is not marked as noted. */
+  note: string | null
   /** Change from the previous usable reading of this marker; null without one. */
   delta: number | null
   /** The previous reading's date, for the title. */
@@ -113,14 +115,16 @@ export function ledgerRows(draws: readonly LedgerDraw[], journal: readonly Logge
       const censored = value != null && isCensored(d, key)
       const prev = last[key]
       const usable = value != null && !censored
+      // A note that only says which estradiol assay this is has nothing left to add: the column
+      // reads one assay per draw and marks the immunoassay itself. A bound still shows.
+      const note = isEstradiolKey(key) && !censored ? null : readingNoteOn(d, key)
       cells[column] = {
         key,
         value,
         censored,
         bound: value != null ? boundKind(d, key) : null,
-        // A note that only says which estradiol assay this is has nothing left to add: the column
-        // reads one assay per draw and marks the immunoassay itself. A bound still shows.
-        noted: readingNoteOn(d, key) != null && !(isEstradiolKey(key) && !censored),
+        noted: note != null,
+        note: note?.note ?? null,
         delta: usable && prev ? Number((value - prev.value).toFixed(1)) : null,
         since: usable && prev ? prev.date : null,
         tags: value != null ? readingTags(key, d.date, windows, phlebotomies) : []

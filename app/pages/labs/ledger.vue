@@ -49,12 +49,24 @@
         One row per draw: what the protocol was that day, how long after the last shot the blood was taken, and the markers that gate the protocol, each with its change from the previous reading. The question every row answers is "what was I on when this was drawn?"
       </p>
 
+      <!-- Eight columns do not fit a phone, and scrolled sideways the row lost its date — the one
+           thing every figure in it is about. The Draw column is pinned: it stays at the left edge
+           while the rest scrolls under it (audit #44 item 80). A pinned cell needs a surface of
+           its own, the page's on odd rows and the stripe's on even ones, or the columns
+           scrolling behind it show through — and a line down its right edge, drawn as a
+           pseudo-element (a border does not travel with a sticky cell in a collapsed table),
+           or the date runs straight into whatever is passing under it. -->
       <UTable
+        v-model:column-pinning="pinning"
         :data="rows"
         :columns="columns"
         class="border-y border-line print:overflow-visible"
         data-ledger-table
-        :ui="{ td: 'py-2 align-top text-small print:px-2', th: 'text-label uppercase tracking-[0.12em] text-muted print:px-2 print:tracking-[0.04em]' }"
+        :ui="{
+          td: `py-2 align-top text-small print:px-2 data-[pinned=left]:bg-bg ${PINNED_EDGE}`,
+          th: `text-label uppercase tracking-[0.12em] text-muted print:px-2 print:tracking-[0.04em] data-[pinned=left]:bg-bg ${PINNED_EDGE}`,
+          tbody: 'divide-y divide-line-soft [&>tr:nth-child(even)]:bg-inset [&>tr:nth-child(even)>td[data-pinned=left]]:bg-inset'
+        }"
       >
         <template #date-cell="{ row }">
           <span class="text-hi tabular-nums whitespace-nowrap">{{ formatDate(row.original.date, 'short') }}</span>
@@ -85,12 +97,17 @@
             v-if="row.original.timing.length"
             class="text-dim"
           >
-            <span
+            <!-- What a mouse reads in a title, a tap opens: the shot's date and where in the
+                 interval the draw fell. -->
+            <TapNote
               v-for="c in row.original.timing"
               :key="c.compound"
               class="block whitespace-nowrap"
-              :title="`${c.compound}: last shot ${c.timing.lastDoseDate}, ${c.timing.phase} — ${TIMING_CAVEAT}`"
-            >{{ c.text }}</span>
+              :text="`${c.compound}: last shot ${c.timing.lastDoseDate}, ${c.timing.phase} — ${TIMING_CAVEAT}`"
+              data-ledger-timing
+            >
+              {{ c.text }}
+            </TapNote>
           </span>
           <span
             v-else
@@ -102,20 +119,26 @@
           :key="key"
           #[`${key}-cell`]="{ row }"
         >
-          <span
+          <!-- A cell wearing a mark (a bound, a note, a turnover or phlebotomy tag, the other
+               assay) says which and why on a tap — the footer explains the glyph, not which
+               dose change or which donation this reading sits behind. A plain figure stays text. -->
+          <component
+            :is="cellMarked(row.original.cells[key]) ? TapNote : 'span'"
             class="tabular-nums whitespace-nowrap"
             :class="cellClass(key, row.original.cells[key])"
-            :title="cellTitle(key, row.original.cells[key])"
-          >{{ cellText(row.original.cells[key]) }}<span
-            v-if="row.original.cells[key].noted && !row.original.cells[key].censored"
-            class="text-warn"
-          > *</span><span
-            v-if="row.original.cells[key].tags.length"
-            class="text-muted"
-          > {{ tagGlyphs(row.original.cells[key]) }}</span><span
-            v-if="isFallbackAssay(row.original.cells[key])"
-            class="text-muted"
-          > {{ IMMUNOASSAY_GLYPH }}</span></span>
+            v-bind="cellMarked(row.original.cells[key]) ? { 'text': cellTitle(key, row.original.cells[key]) ?? '', 'data-ledger-note': key } : { title: cellTitle(key, row.original.cells[key]) }"
+          >
+            {{ cellText(row.original.cells[key]) }}<span
+              v-if="row.original.cells[key].noted && !row.original.cells[key].censored"
+              class="text-warn"
+            > *</span><span
+              v-if="row.original.cells[key].tags.length"
+              class="text-muted"
+            > {{ tagGlyphs(row.original.cells[key]) }}</span><span
+              v-if="isFallbackAssay(row.original.cells[key])"
+              class="text-muted"
+            > {{ IMMUNOASSAY_GLYPH }}</span>
+          </component>
         </template>
       </UTable>
 
@@ -171,6 +194,15 @@ const rows = computed(() => ledgerRows(draws.value, journalData.value ?? [], rul
 const TAG_GLYPH: Record<ReadingTag['kind'], string> = { 'transitional': 'ᵗ', 'post-phlebotomy': 'ᵖ' }
 const tagGlyphs = (cell: MarkerCell) => cell.tags.map(t => TAG_GLYPH[t.kind]).join('')
 
+// The Draw column stays put while the table scrolls sideways.
+const pinning = ref({ left: ['date'], right: [] as string[] })
+/** The line down the pinned column's right edge (not on paper, where nothing scrolls). */
+const PINNED_EDGE = 'data-[pinned=left]:after:content-[""] data-[pinned=left]:after:absolute data-[pinned=left]:after:inset-y-0 data-[pinned=left]:after:right-0 data-[pinned=left]:after:w-px data-[pinned=left]:after:bg-line print:data-[pinned=left]:after:hidden'
+const TapNote = resolveComponent('TapNote')
+
+/** A cell whose figure carries a mark the footer only explains in general. */
+const cellMarked = (cell: MarkerCell) => cell.value != null && (cell.censored || cell.noted || cell.tags.length > 0 || isFallbackAssay(cell))
+
 const columns: TableColumn<LedgerRow>[] = [
   { id: 'date', header: 'Draw' },
   { id: 'protocol', header: 'Protocol in force' },
@@ -199,7 +231,9 @@ function cellTitle(_column: LedgerMarker, cell: MarkerCell): string | undefined 
   const parts = [isEstradiolKey(cell.key) ? `${ESTRADIOL_LABEL}, ${ESTRADIOL_ASSAYS[cell.key]!.name}` : BIOMARKERS[cell.key]?.label ?? cell.key]
   if (cell.censored) parts.push(`${boundPhrase(cell.bound ?? 'limit')} — a bound, not a measurement`)
   else if (cell.since) parts.push(`change since the ${cell.since} draw`)
+  if (cell.note) parts.push(cell.note)
   for (const t of cell.tags) parts.push(`${t.short}: ${t.text}`)
+  if (isFallbackAssay(cell)) parts.push('the standard immunoassay, on a draw without the LC/MS/MS reading')
   return parts.join(' · ')
 }
 

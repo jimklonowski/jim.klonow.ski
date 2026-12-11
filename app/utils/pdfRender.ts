@@ -26,6 +26,12 @@ export interface OpenPdf {
   pages: number
   /** Lays every page out in `container` and draws the ones in or near view; the rest follow the scroll. */
   renderInto: (mount: PdfMount) => Promise<void>
+  /**
+   * The pages are now `width` CSS pixels wide (the sheet was zoomed, or the window resized): the
+   * ones in view are drawn again at that width. Until its turn comes a page keeps the pixels it
+   * has, stretched — soft, but never blank.
+   */
+  resize: (width: number) => void
   /** Stops any drawing, gives every canvas's memory back and closes the document. */
   destroy: () => void
 }
@@ -59,10 +65,14 @@ export async function openPdf(data: ArrayBuffer): Promise<OpenPdf> {
   const slots: Slot[] = []
   let observer: IntersectionObserver | null = null
   let closed = false
+  // Set by renderInto; `resize` moves the width and asks for the drawing to start over.
+  let width = 0
+  let pump: () => Promise<void> = async () => {}
 
   return {
     pages: doc.numPages,
-    async renderInto({ container, scroller, width, cancelled, onError }) {
+    async renderInto({ container, scroller, width: fit, cancelled, onError }) {
+      width = fit
       const stopped = () => closed || cancelled()
       // Every page gets its place first — its shape, and no pixels — so the sheet has its full
       // height at once and can be scrolled anywhere. It used to draw every page there and then
@@ -88,7 +98,7 @@ export async function openPdf(data: ArrayBuffer): Promise<OpenPdf> {
 
       // One page is drawn at a time, the lowest-numbered wanted one first.
       let busy = false
-      const pump = async () => {
+      pump = async () => {
         if (busy || stopped()) return
         const slot = slots.find(s => s.wanted && !s.drawn)
         if (!slot) return
@@ -96,13 +106,15 @@ export async function openPdf(data: ArrayBuffer): Promise<OpenPdf> {
         try {
           const page = await doc.getPage(slot.n)
           if (slot.wanted && !stopped()) {
-            const viewport = page.getViewport({ scale: pageScale(slot.baseWidth, slot.baseHeight, width, window.devicePixelRatio || 1) })
+            const drawnFor = width
+            const viewport = page.getViewport({ scale: pageScale(slot.baseWidth, slot.baseHeight, drawnFor, window.devicePixelRatio || 1) })
             slot.canvas.width = Math.round(viewport.width)
             slot.canvas.height = Math.round(viewport.height)
             slot.task = page.render({ canvas: slot.canvas, viewport })
             await slot.task.promise
             slot.task = null
-            slot.drawn = true
+            // A resize that landed as this draw finished leaves the page owed another.
+            slot.drawn = Math.round(drawnFor) === Math.round(width)
           }
           page.cleanup()
         }
@@ -129,11 +141,26 @@ export async function openPdf(data: ArrayBuffer): Promise<OpenPdf> {
           const slot = slots.find(s => s.canvas === entry.target)
           if (!slot) continue
           slot.wanted = entry.isIntersecting
-          if (!slot.wanted && (slot.drawn || slot.task)) release(slot)
+          // Whatever it holds: a page waiting to be redrawn after a resize still has its old pixels.
+          if (!slot.wanted && (slot.drawn || slot.task || slot.canvas.width > 0)) release(slot)
         }
         void pump()
       }, { root: scroller, rootMargin: '100% 0px' })
       for (const slot of slots) observer.observe(slot.canvas)
+    },
+    resize(next) {
+      if (closed || !(next > 0) || Math.round(next) === Math.round(width)) return
+      width = next
+      // ZOOM used to stretch the canvases with CSS alone: twice the size and the same pixels, so
+      // the small print a zoom is for came out blurred. Every drawn page is now owed a fresh
+      // drawing at the new width. A draw in flight is for the old width: cancelled (the pump's
+      // catch lets it go, and its page is drawn again). Pages out of view hold nothing already.
+      for (const slot of slots) {
+        slot.task?.cancel()
+        slot.task = null
+        slot.drawn = false
+      }
+      void pump()
     },
     destroy: () => {
       closed = true

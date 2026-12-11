@@ -241,19 +241,31 @@
                 :data-reading-row="row.date"
               >
                 <!-- The chips wrap under the date on a narrow screen: three of them (by hand, the
-                     lab, a reading tag) used to run on into the figure at phone width. -->
-                <span class="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                     lab, a reading tag) used to run on into the figure at phone width.
+                     What each chip means, and where the figure came from (lab, assay, printed
+                     range), was in `title`s — nothing a touch screen shows. A row with anything
+                     to say is a button: a tap lists it under the row (audit #44 item 80). -->
+                <component
+                  :is="row.details.length ? 'button' : 'span'"
+                  :type="row.details.length ? 'button' : undefined"
+                  class="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0 text-left"
+                  :class="row.details.length ? 'cursor-pointer tap [--tap-y:0.25rem]' : ''"
+                  :aria-expanded="row.details.length ? noteOpen === row.date : undefined"
+                  :aria-label="row.details.length ? `${row.dateLabel}: about this reading` : undefined"
+                  :data-reading-notes-toggle="row.details.length ? row.date : undefined"
+                  @click="row.details.length && (noteOpen = noteOpen === row.date ? null : row.date)"
+                >
                   <span class="text-muted whitespace-nowrap">{{ row.dateLabel }}</span>
                   <span
                     v-if="row.byHand"
                     class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
-                    title="The figure was corrected by hand, not read by the extraction — the history on /tools/data has what it was"
+                    :title="BY_HAND_NOTE"
                     data-by-hand
                   >by hand</span>
                   <span
                     v-if="row.oddLab"
                     class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
-                    :title="`Run by ${row.oddLab}, not the usual lab — its range and assay may differ`"
+                    :title="oddLabNote(row.oddLab)"
                   >{{ row.oddLab }}</span>
                   <span
                     v-for="t in row.tags"
@@ -261,7 +273,13 @@
                     class="shrink-0 text-nano leading-none px-1 py-0.5 border border-line-soft text-dim uppercase tracking-[0.08em]"
                     :title="t.text"
                   >{{ t.short }}</span>
-                </span>
+                  <span
+                    v-if="row.details.length"
+                    class="text-label leading-none"
+                    :class="noteOpen === row.date ? 'text-accent' : 'text-faint'"
+                    aria-hidden="true"
+                  >ⓘ</span>
+                </component>
                 <span class="flex items-baseline gap-3 shrink-0">
                   <span
                     v-for="r in row.readings"
@@ -307,6 +325,19 @@
                   </span>
                 </span>
               </div>
+              <ul
+                v-if="noteOpen === row.date"
+                class="px-2 pb-2 pt-0.5 space-y-0.5 text-meta text-dim leading-[1.6]"
+                :class="i % 2 ? 'bg-inset' : ''"
+                :data-reading-notes="row.date"
+              >
+                <li
+                  v-for="(d, n) in row.details"
+                  :key="n"
+                >
+                  <span class="text-muted">{{ d.label }}</span> — {{ d.text }}
+                </li>
+              </ul>
               <template
                 v-for="r in row.readings"
                 :key="`edit-${r.key}`"
@@ -599,6 +630,10 @@ const usual = computed(() => usualLab(withValue.value, faceKey.value))
 
 // The one reading being corrected, as "date|key"; null when none is open.
 const editing = ref<string | null>(null)
+// The one row whose notes are open (its date); null when none is.
+const noteOpen = ref<string | null>(null)
+const BY_HAND_NOTE = 'The figure was corrected by hand, not read by the extraction — the history on /tools/data has what it was'
+const oddLabNote = (lab: string) => `Run by ${lab}, not the usual lab — its range and assay may differ`
 const toast = useToast()
 function onCorrected(summary: string, summaryCleared: boolean) {
   editing.value = null
@@ -649,13 +684,24 @@ const history = computed(() =>
       // The paired card names each assay in its column, so "another lab" has no one series to
       // be odd against there.
       const lab = paired ? null : readingOn(e, faceKey.value)?.lab
+      const readings = series.value.map(s => readingCell(e, s))
+      const byHand = series.value.some(s => e.markers[s.key] != null && readingOn(e, s.key)?.by_hand === true)
+      const oddLab = lab && lab !== usual.value ? lab : null
+      const tags = tagsOn(e.date)
       return {
         date: e.date,
         dateLabel: formatDate(e.date),
-        readings: series.value.map(s => readingCell(e, s)),
-        byHand: series.value.some(s => e.markers[s.key] != null && readingOn(e, s.key)?.by_hand === true),
-        oddLab: lab && lab !== usual.value ? lab : null,
-        tags: tagsOn(e.date)
+        readings,
+        byHand,
+        oddLab,
+        tags,
+        // Everything the row's chips and figures say in a title, as lines for a tap to open.
+        details: [
+          ...(byHand ? [{ label: 'by hand', text: BY_HAND_NOTE }] : []),
+          ...(oddLab ? [{ label: oddLab, text: oddLabNote(oddLab) }] : []),
+          ...tags.map(t => ({ label: t.short, text: t.text })),
+          ...readings.filter(r => r.provenance).map(r => ({ label: series.value.length > 1 ? r.name : 'source', text: r.provenance }))
+        ]
       }
     })
 )

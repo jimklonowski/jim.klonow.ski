@@ -144,12 +144,27 @@ export function hctDraws(entries: ReadonlyArray<{ date: string, markers: Record<
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
+/**
+ * How long after a visit a hematocrit draw still reads the visit (audit #44 item 80). The red
+ * cells are back in about eight weeks (PHLEBOTOMY_EFFECT_DAYS), so a first draw five months on
+ * measures the protocol, not the blood taken out — and "51.7 → 53.0 (+1.3)" beside a donation
+ * read as the donation having raised it. Past twelve weeks a draw is not the visit's "after".
+ */
+export const PHLEBOTOMY_AFTER_MAX_DAYS = 84
+
 export interface PhlebotomyEffect {
   phlebotomy: Phlebotomy
   /** The last hematocrit reading on or before the visit. */
   before: { date: string, value: number } | null
-  /** The first hematocrit reading after it — after the group's last visit when it shares one. */
+  /**
+   * The first hematocrit reading after it — after the group's last visit when it shares one —
+   * when that came within PHLEBOTOMY_AFTER_MAX_DAYS of the visit; null otherwise.
+   */
   after: { date: string, value: number } | null
+  /** The first reading after it when that came too late to count; null with an `after` or no draw. */
+  afterMissed: { date: string, value: number } | null
+  /** The day the window for an `after` closes: the (group's last) visit + PHLEBOTOMY_AFTER_MAX_DAYS. */
+  afterBy: string
   /** after − before, one decimal; null without both. A shared group's combined change. */
   hctDelta: number | null
   /** The other visits with no Hct draw between them and this one: the delta is theirs together. */
@@ -174,11 +189,24 @@ export function phlebotomyEffects(phlebotomies: Phlebotomy[], draws: HctDraw[]):
   return groups.flatMap((group) => {
     const b = hct.filter(d => d.date <= group[0]!.date).at(-1) ?? null
     const a = hct.find(d => d.date > group.at(-1)!.date) ?? null
+    const afterBy = shiftDays(group.at(-1)!.date, PHLEBOTOMY_AFTER_MAX_DAYS)
+    const inTime = a != null && a.date <= afterBy
     const before = b ? { date: b.date, value: b.hematocrit } : null
-    const after = a ? { date: a.date, value: a.hematocrit } : null
+    const after = a && inTime ? { date: a.date, value: a.hematocrit } : null
+    const afterMissed = a && !inTime ? { date: a.date, value: a.hematocrit } : null
     const hctDelta = before && after ? roundTo(after.value - before.value, 1) : null
-    return group.map(p => ({ phlebotomy: p, before, after, hctDelta, sharedWith: group.filter(o => o !== p).map(o => o.date) }))
+    return group.map(p => ({ phlebotomy: p, before, after, afterMissed, afterBy, hctDelta, sharedWith: group.filter(o => o !== p).map(o => o.date) }))
   })
+}
+
+/**
+ * Where a visit's "after" stands as of `today`: `read` (a draw came in time), `waiting` (none
+ * yet, and one can still count), `missed` (the first draw came too late, or the window has shut
+ * with none) — the page says "no draw within 12 weeks" for the last, never a change.
+ */
+export function afterReading(effect: PhlebotomyEffect, today: string): 'read' | 'waiting' | 'missed' {
+  if (effect.after) return 'read'
+  return effect.afterMissed || today > effect.afterBy ? 'missed' : 'waiting'
 }
 
 // --- reading tags (item 101) ---

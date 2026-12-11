@@ -37,10 +37,13 @@
           v-for="chip in timingChips"
           :key="chip.compound"
         >
-          · <span
+          · <TapNote
             class="text-dim normal-case"
-            :title="`${chip.compound}: last shot ${chip.timing.lastDoseDate}, ${chip.timing.phase} — ${TIMING_CAVEAT}`"
-          >{{ chip.text }}</span>
+            :text="`${chip.compound}: last shot ${chip.timing.lastDoseDate}, ${chip.timing.phase} — ${TIMING_CAVEAT}`"
+            data-timing-chip
+          >
+            {{ chip.text }}
+          </TapNote>
         </template>
       </p>
 

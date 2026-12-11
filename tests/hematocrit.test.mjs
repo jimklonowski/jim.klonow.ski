@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  HCT_LADDER, PHLEBOTOMY_EFFECT_DAYS, RBC_TURNOVER_DAYS, firstCleanDay, hctDraws, hctHeadline, ironLedger, ironMgOf, ironSpansFrom, ladderRung, nextRung,
+  HCT_LADDER, PHLEBOTOMY_AFTER_MAX_DAYS, PHLEBOTOMY_EFFECT_DAYS, RBC_TURNOVER_DAYS, afterReading, firstCleanDay, hctDraws, hctHeadline, ironLedger, ironMgOf, ironSpansFrom, ladderRung, nextRung,
   phlebotomyEffects, readingTags, rungAction, transitionalFor, transitionalWindows
 } from '../shared/utils/hematocrit.ts'
 import { diffDays } from '../shared/utils/dates.ts'
@@ -237,4 +237,43 @@ test('iron spans come from every iron item whatever its kind or category, at eac
     ['Vorck round #2 (225 mg)', '2026-10-19', '2026-10-25', 225]
   ])
   assert.deepEqual(ironSpansFrom([], [], []), [])
+})
+
+// --- audit #44 item 80: a draw months later is not a visit's "after" ---
+
+test('the first draw after a visit counts only within twelve weeks of it', () => {
+  const p = (id, date) => ({ id, date, kind: 'donation', ml: 500, pre_hgb: null, notes: null, created_at: 'x' })
+  const draws = hctDraws([
+    { date: '2026-03-01', markers: { hematocrit: 51.7 } },
+    { date: '2026-08-20', markers: { hematocrit: 53.0 } }
+  ])
+  assert.equal(PHLEBOTOMY_AFTER_MAX_DAYS, 84)
+  assert.ok(PHLEBOTOMY_AFTER_MAX_DAYS > PHLEBOTOMY_EFFECT_DAYS, 'the window covers the weeks the visit is still in the blood')
+  // A donation in March, the next CBC in August: that draw reads the protocol, not the donation.
+  // It used to print "51.7 → 53.0 (+1.3)" beside the visit, as though the donation raised it.
+  const [late] = phlebotomyEffects([p(1, '2026-03-10')], draws)
+  assert.equal(late.after, null)
+  assert.equal(late.hctDelta, null)
+  assert.deepEqual(late.afterMissed, { date: '2026-08-20', value: 53.0 })
+  assert.equal(late.afterBy, '2026-06-02')
+  assert.deepEqual(late.before, { date: '2026-03-01', value: 51.7 })
+  assert.equal(afterReading(late, '2026-04-01'), 'missed', 'the late draw is on file: missed whatever the day')
+  // The last day of the window counts; the day after does not.
+  const edge = d => phlebotomyEffects([p(1, '2026-03-10')], hctDraws([{ date: '2026-03-01', markers: { hematocrit: 51.7 } }, { date: d, markers: { hematocrit: 49.0 } }]))[0]
+  assert.equal(diffDays('2026-03-10', '2026-06-02'), PHLEBOTOMY_AFTER_MAX_DAYS)
+  assert.deepEqual([edge('2026-06-02').after?.value, edge('2026-06-02').hctDelta, edge('2026-06-02').afterMissed], [49.0, -2.7, null])
+  assert.equal(afterReading(edge('2026-06-02'), '2026-12-01'), 'read')
+  assert.deepEqual([edge('2026-06-03').after, edge('2026-06-03').afterMissed?.value], [null, 49.0])
+  // No draw at all after it: waiting while one could still count, missed once the window shuts.
+  const [none] = phlebotomyEffects([p(1, '2026-09-01')], draws)
+  assert.deepEqual([none.after, none.afterMissed, none.afterBy], [null, null, '2026-11-24'])
+  assert.equal(afterReading(none, '2026-09-15'), 'waiting')
+  assert.equal(afterReading(none, '2026-11-24'), 'waiting', 'a draw today would still count')
+  assert.equal(afterReading(none, '2026-11-25'), 'missed')
+  // A group shares one window, counted from its LAST visit.
+  const group = phlebotomyEffects([p(1, '2026-03-10'), p(2, '2026-06-01')], draws)
+  assert.deepEqual(group.map(e => [e.phlebotomy.id, e.after?.value, e.afterBy, e.sharedWith]), [
+    [1, 53.0, '2026-08-24', ['2026-06-01']],
+    [2, 53.0, '2026-08-24', ['2026-03-10']]
+  ])
 })

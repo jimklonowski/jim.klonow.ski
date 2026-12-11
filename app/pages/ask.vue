@@ -161,11 +161,70 @@
             </div>
           </div>
         </template>
-        <div ref="bottomAnchor" />
       </div>
 
       <!-- Prompt line -->
       <div class="sticky bottom-0 bg-bg border-t border-line px-4 sm:px-6 py-3">
+        <!-- A long conversation: one tap to its first question or its latest answer. Each shows
+             only when that end is more than a screen away, so a short exchange has neither. They
+             ride above the prompt, which is always on screen. -->
+        <div
+          v-if="jump.up || jump.down"
+          class="absolute right-4 sm:right-6 bottom-full mb-2 flex flex-col gap-1.5 print:hidden"
+          data-ask-jump
+        >
+          <button
+            v-if="jump.up"
+            type="button"
+            class="tui-btn justify-center w-9 h-9 p-0 text-prose"
+            aria-label="Jump to the top of the conversation"
+            title="Top of the conversation"
+            data-ask-jump-top
+            @click="jumpTo('top')"
+          >
+            ↑
+          </button>
+          <button
+            v-if="jump.down"
+            type="button"
+            class="tui-btn justify-center w-9 h-9 p-0 text-prose"
+            aria-label="Jump to the latest message"
+            title="Latest message"
+            data-ask-jump-bottom
+            @click="jumpTo('bottom')"
+          >
+            ↓
+          </button>
+        </div>
+        <!-- A question that failed outright. It used to be said only by a toast and by TICKER's
+             bubble — and the bubble is in the rail, which a phone does not have: there the toast
+             went and nothing on the page said why the question was back in the box. -->
+        <p
+          v-if="failure"
+          class="mb-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-small leading-normal"
+          role="alert"
+          data-ask-failure
+        >
+          <span class="text-danger">✕ That one didn't go through — {{ failure }}.</span>
+          <span class="text-muted">Your question is back in the box.</span>
+          <button
+            type="button"
+            class="text-accent hover:text-accent-hover cursor-pointer tap [--tap-y:0.25rem]"
+            :disabled="!draft.trim()"
+            data-ask-retry
+            @click="send()"
+          >
+            ask again ↻
+          </button>
+          <button
+            type="button"
+            class="ml-auto text-faint hover:text-accent cursor-pointer tap [--tap-r:0.75rem]"
+            aria-label="Dismiss"
+            @click="failure = null"
+          >
+            ✕
+          </button>
+        </p>
         <form
           class="flex items-end gap-2.5"
           @submit.prevent="send()"
@@ -186,14 +245,29 @@
             :readonly="streaming"
             aria-label="Your question"
             @keydown.enter.exact.prevent="send()"
+            @keydown.esc="stop"
           />
+          <!-- While an answer is on its way the button stops it: a question sent by mistake, or
+               an answer already going the wrong way, used to have to be waited out. -->
           <button
+            v-if="streaming"
+            type="button"
+            class="tui-btn"
+            title="Stop this answer (Esc)"
+            data-ask-stop
+            @click="stop"
+          >
+            ■ STOP
+          </button>
+          <button
+            v-else
             type="submit"
             class="tui-btn tui-btn-accent disabled:opacity-50"
-            :disabled="streaming || opening || !draft.trim()"
+            :disabled="opening || !draft.trim()"
             :title="opening ? 'Opening the saved conversation…' : undefined"
+            data-ask-send
           >
-            {{ streaming || opening ? '…' : 'ASK' }}
+            {{ opening ? '…' : 'ASK' }}
           </button>
         </form>
         <p class="mt-1.5 text-label text-faint">
@@ -245,7 +319,6 @@ const messages = useState<ChatMessage[]>('ask-messages', () => [])
 const threadId = useState<number | null>('ask-thread-id', () => null)
 const draft = ref('')
 const streaming = ref(false)
-const bottomAnchor = ref<HTMLElement | null>(null)
 const historyOpen = ref(false)
 const toast = useToast()
 const route = useRoute()
@@ -330,6 +403,21 @@ onUnmounted(stopThinking)
 let inFlight: AbortController | null = null
 onUnmounted(() => inFlight?.abort())
 
+// STOP (audit #44 item 80). The same abort, pressed on purpose: the server hears the stream
+// close, stops the model and saves nothing (server/api/ai/ask.post.ts — only a finished answer
+// is stored, and a conversation a stopped first question opened is dropped). `stopped` tells
+// the two aborts apart: someone who pressed STOP is still here to read what came of it.
+let stopped: AbortController | null = null
+function stop() {
+  if (!inFlight) return
+  stopped = inFlight
+  inFlight.abort()
+}
+
+// Why the last question failed outright, until the next one is sent — shown above the prompt on
+// every width. Null when nothing failed.
+const failure = ref<string | null>(null)
+
 /** Marks an exchange as one the server did not (or may not have) saved, so it is never replayed as history. */
 function markFailed(assistant: ChatMessage) {
   assistant.failed = true
@@ -343,19 +431,30 @@ function markFailed(assistant: ChatMessage) {
 // the top of the screen. So: one programmatic scroll per question (to show the question and the
 // thinking line, and only when the reader was already at the bottom), after which the page
 // follows the stream only while the reader has scrolled themselves to the bottom — scrolling
-// back up stops it again. Programmatic scrolls fire scroll events too, so only scrolls that
-// began with a wheel, touch or pointer gesture count towards that decision.
+// back up stops it again. Programmatic scrolls fire scroll events too, so reaching the bottom
+// turns the following on only once the reader has made a gesture (wheel, touch, pointer) since
+// the question was sent — and only a scroll UP turns it off. The page never scrolls up by
+// itself, so an upward move is always the reader's; the scrolls made to follow the answer go
+// down, and one of them finding the page not quite at its end (the answer grew again before the
+// event arrived) is no reason to stop.
 
 const FOLLOW_SLACK_PX = 48
 let follow = false
 let readerScrolled = false
+let lastScrollY = 0
 
 function nearBottom() {
   return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - FOLLOW_SLACK_PX
 }
 
+// To the page's own end, where nearBottom() is true. This used to bring a marker at the end of
+// the transcript to the bottom edge of the screen — which is where the sticky prompt sits, so
+// the last lines of the answer were under the prompt; and it stopped short of the end by the
+// prompt's height and the footer's, which is more than FOLLOW_SLACK_PX: the first scroll made
+// to follow a streaming answer was itself read as the reader leaving the bottom, and the
+// following stopped after one chunk.
 function scrollToBottom(behavior: ScrollBehavior = 'smooth') {
-  nextTick(() => bottomAnchor.value?.scrollIntoView({ behavior, block: 'end' }))
+  nextTick(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior }))
 }
 
 function onReaderGesture() {
@@ -365,8 +464,38 @@ useEventListener('wheel', onReaderGesture, { passive: true })
 useEventListener('touchmove', onReaderGesture, { passive: true })
 useEventListener('pointerdown', onReaderGesture, { passive: true })
 useEventListener('scroll', () => {
-  if (readerScrolled) follow = nearBottom()
+  const y = window.scrollY
+  if (y < lastScrollY - 1) follow = false
+  else if (readerScrolled && nearBottom()) follow = true
+  lastScrollY = y
+  updateJump()
 }, { passive: true })
+
+// The jump buttons: each end is offered once it is more than a screen away. The page itself
+// scrolls (the prompt is sticky), so the measure is the window's.
+const jump = reactive({ up: false, down: false })
+function updateJump() {
+  const screen = window.innerHeight
+  jump.up = window.scrollY > screen
+  jump.down = document.documentElement.scrollHeight - (window.scrollY + screen) > screen
+}
+useEventListener('resize', updateJump, { passive: true })
+// The transcript grows without a scroll event: a thread opened, a question asked, an answer streaming.
+watch(() => messages.value.length, () => nextTick(updateJump), { flush: 'post' })
+onMounted(updateJump)
+
+/** The reader asking for an end. For the latest message mid-answer, that is asking to follow it. */
+function jumpTo(end: 'top' | 'bottom') {
+  const behavior: ScrollBehavior = reducedMotion.value === 'reduce' ? 'auto' : 'smooth'
+  if (end === 'top') {
+    follow = false
+    window.scrollTo({ top: 0, behavior })
+  }
+  else {
+    follow = streaming.value
+    scrollToBottom(behavior)
+  }
+}
 
 // --- saved conversations --------------------------------------------------------------------
 
@@ -404,6 +533,7 @@ function newConversation() {
   messages.value = []
   threadId.value = null
   phase.value = 'idle'
+  failure.value = null
 }
 
 async function openThread(id: number) {
@@ -417,6 +547,7 @@ async function openThread(id: number) {
     messages.value = thread.messages
     threadId.value = thread.id
     phase.value = 'idle'
+    failure.value = null
     scrollToBottom()
   }
   catch (err) {
@@ -457,6 +588,7 @@ async function send(preset?: string) {
   if (!question || streaming.value || opening.value) return
   // UTextarea's autoresize watches the model, so clearing the draft shrinks it back too.
   draft.value = ''
+  failure.value = null
 
   // Measured before the question lands: a reader at the bottom (the usual case, having just
   // typed) is shown the question and the thinking line; one partway up an older answer stays put.
@@ -511,6 +643,7 @@ async function send(preset?: string) {
         phase.value = 'talking'
       }
       if (follow) scrollToBottom('auto')
+      else updateJump()
     }
     let trailer: AskStreamTrailer | null = null
     const mark = full.indexOf(ASK_TRAILER_MARK)
@@ -547,6 +680,23 @@ async function send(preset?: string) {
     refreshThreads()
   }
   catch (err) {
+    if (controller.signal.aborted && stopped === controller) {
+      // STOP. Nothing was saved. Before any of the answer arrived it is a question taken back:
+      // the exchange comes off the page and the question returns to the box to be reworded.
+      // With part of an answer on screen, that part stays to be read — marked, and kept out of
+      // the history the next question sends.
+      if (!assistant.content.trim()) {
+        const asked = messages.value[messages.value.indexOf(assistant) - 1]
+        messages.value = messages.value.filter(m => m !== assistant && m !== asked)
+        draft.value = question
+      }
+      else {
+        assistant.content = `${assistant.content.trimEnd()}\n\n*[stopped — this exchange was not saved]*`
+        markFailed(assistant)
+      }
+      phase.value = 'idle'
+      return
+    }
     if (controller.signal.aborted) {
       // Left the page mid-answer. Whatever streamed stays, marked so it is never replayed as
       // history; no toast — nobody is on this page to read it.
@@ -563,13 +713,17 @@ async function send(preset?: string) {
     draft.value = question
     phase.value = 'failed'
     tickerEvent('flatline')
-    toast.add({ title: 'Ask failed', description: extractErrorMessage(err, 'Try again in a moment.'), color: 'error' })
+    // Said above the prompt, where the question now is, and it stays until the next send — the
+    // toast this replaces was gone in a few seconds.
+    failure.value = extractErrorMessage(err, 'try again in a moment').replace(/[.\s]+$/, '')
   }
   finally {
     if (inFlight === controller) inFlight = null
+    if (stopped === controller) stopped = null
     stopThinking()
     streaming.value = false
     if (follow) scrollToBottom('auto')
+    nextTick(updateJump)
   }
 }
 

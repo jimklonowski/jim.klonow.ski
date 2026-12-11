@@ -255,12 +255,21 @@
                   v-if="e.before || e.after"
                   class="text-small"
                   :class="e.hctDelta != null && e.hctDelta < 0 ? 'text-accent' : 'text-dim'"
-                >Hct {{ e.before ? fmt(e.before.value) : '—' }} → {{ e.after ? fmt(e.after.value) : 'no draw yet' }}{{ e.hctDelta != null ? ` (${e.hctDelta > 0 ? '+' : ''}${e.hctDelta})` : '' }}</span>
+                  data-phleb-effect
+                >Hct {{ e.before ? fmt(e.before.value) : '—' }} → {{ afterText(e) }}{{ e.hctDelta != null ? ` (${e.hctDelta > 0 ? '+' : ''}${e.hctDelta})` : '' }}</span>
+                <!-- The first draw came too late to read the visit (item 80): named, never diffed. -->
                 <span
+                  v-if="e.afterMissed"
+                  class="text-small text-faint"
+                  data-phleb-late
+                >next draw {{ formatDate(e.afterMissed.date, 'monthDay') }} ({{ fmt(e.afterMissed.value) }}) — too late to read this visit</span>
+                <TapNote
                   v-if="e.sharedWith.length"
                   class="text-small text-faint"
-                  :title="`No hematocrit draw between these visits, so ${e.after ? 'that change belongs to them together' : 'the next draw will read them together'}`"
-                >together with {{ e.sharedWith.map(d => formatDate(d, 'monthDay')).join(', ') }}</span>
+                  :text="`No hematocrit draw between these visits, so ${sharedNote(e)}`"
+                >
+                  together with {{ e.sharedWith.map(d => formatDate(d, 'monthDay')).join(', ') }}
+                </TapNote>
                 <span
                   v-if="e.phlebotomy.notes"
                   class="text-small text-faint"
@@ -471,10 +480,10 @@ import { DONATION_DEFERRAL_DAYS, donationDeferral } from '#shared/utils/accutane
 import type { PlacedAnnotation } from '#shared/utils/chartAnnotations'
 import { placeAnnotations, ruleAnnotations } from '#shared/utils/chartAnnotations'
 import { shiftDays } from '#shared/utils/dates'
-import type { Phlebotomy, PhlebotomyKind } from '#shared/utils/hematocrit'
+import type { Phlebotomy, PhlebotomyEffect, PhlebotomyKind } from '#shared/utils/hematocrit'
 import {
-  DEFAULT_DONATION_ML, HCT_LADDER, IRON_MG_PER_ML_BLOOD, ORAL_IRON_ABSORBED, PHLEBOTOMY_KINDS, RBC_DRIVERS, RBC_TURNOVER_DAYS,
-  hctDraws, hctHeadline, ironLedger, ironSpansFrom, phlebotomyEffects, rungAction, transitionalFor, transitionalWindows
+  DEFAULT_DONATION_ML, HCT_LADDER, IRON_MG_PER_ML_BLOOD, ORAL_IRON_ABSORBED, PHLEBOTOMY_AFTER_MAX_DAYS, PHLEBOTOMY_KINDS, RBC_DRIVERS, RBC_TURNOVER_DAYS,
+  afterReading, hctDraws, hctHeadline, ironLedger, ironSpansFrom, phlebotomyEffects, rungAction, transitionalFor, transitionalWindows
 } from '#shared/utils/hematocrit'
 import { fmtMarkerValue } from '#shared/utils/markerValue'
 import { BIOMARKERS, getStatus } from '~/data/biomarkers'
@@ -514,6 +523,17 @@ const rules = computed(() => effectiveRules(cycles.value, protocolRules.value))
 const windows = computed(() => transitionalWindows(rules.value))
 const headline = computed(() => hctHeadline(draws.value, windows.value, today.value))
 const effects = computed(() => phlebotomyEffects(phlebotomies.value, draws.value))
+// A visit's "after" is a draw within twelve weeks of it (item 80): a later one reads the
+// protocol, so the row says there was none in time instead of printing a change.
+const AFTER_WEEKS = PHLEBOTOMY_AFTER_MAX_DAYS / 7
+function afterText(e: PhlebotomyEffect): string {
+  if (e.after) return fmt(e.after.value)
+  return afterReading(e, today.value) === 'missed' ? `no draw within ${AFTER_WEEKS} weeks` : 'no draw yet'
+}
+function sharedNote(e: PhlebotomyEffect): string {
+  const state = afterReading(e, today.value)
+  return state === 'read' ? 'that change belongs to them together' : state === 'missed' ? `no draw read them: none came within ${AFTER_WEEKS} weeks` : 'the next draw will read them together'
+}
 // An isotretinoin course rules out donation from capsule one to a month after (item 85): the
 // ladder's blood-out advice turns therapeutic and the form stops defaulting to a donation.
 const deferral = computed(() => donationDeferral(cycles.value, today.value))

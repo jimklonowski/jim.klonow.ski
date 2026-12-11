@@ -56,6 +56,10 @@ test('one row per draw, newest first: timing chips, and each marker with its cha
   // Sep 9's T is a ceiling: daggered, no delta, and never the "previous" for Oct.
   assert.equal(cellText(sep.cells.testosterone_total), '1500†')
   assert.equal(sep.cells.testosterone_total.censored, true)
+  // The cell carries its note's own words, for a tap to say (audit #44 item 80); an unmarked cell none.
+  assert.equal(typeof sep.cells.testosterone_total.note, 'string')
+  assert.equal(sep.cells.testosterone_total.noted, true)
+  assert.equal(sep.cells.hematocrit.note, null)
   assert.equal(cellText(sep.cells.hematocrit), '51.7 (+0.8)')
   assert.equal(cellText(sep.cells.estradiol), '—')
   // Oct 17 diffs T against Aug 15 (1180), not the censored Sep 9.
@@ -64,6 +68,7 @@ test('one row per draw, newest first: timing chips, and each marker with its cha
   assert.equal(cellText(oct.cells.hematocrit), '51.7 (±0)')
   assert.equal(cellText(oct.cells.estradiol), '126 (+20)')
   assert.equal(oct.cells.estradiol.noted, false, 'a note that only names the assay is not starred: the column says which assay it reads')
+  assert.equal(oct.cells.estradiol.note, null)
   assert.equal(oct.cells.estradiol.key, 'estradiol')
   assert.equal(cellText(oct.cells.ferritin), '48 (−13)')
   // Timing: Sep 9 is ~48 h after the Sep 7 shot; Oct 17 ~48 h after Oct 15.
