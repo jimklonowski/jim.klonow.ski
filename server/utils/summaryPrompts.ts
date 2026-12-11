@@ -15,7 +15,8 @@ import type { ProtocolData } from '#shared/utils/protocolStore'
 // step list to fit. The length it asks for now (800-1,200 words on a wide panel) is one the
 // structure can hold; with no figure at all a run came back at 2,400 words. LabsSummaryProse
 // renders it; summaries stored before then are plain text and render through the same
-// component. The DEXA summary is still plain.
+// component. The DEXA summary took the same layout the same day (verdict, named sections, a
+// numbered **What to do**); it had asked for "roughly 350 words" of plain text.
 
 export interface LabsSummaryInputs {
   /** The owner's goal statements (protocol_goals); the prompt reads the one in force on `date`. */
@@ -111,11 +112,21 @@ ${i.trainingBlock}
 
 Reference points from the scan provider: VAT volume under 52 in³ is ideal, 52–112 elevated, above that high; an A/G ratio under 1.0 is optimal; a total-body BMD T-score above -1.0 is normal and -1.0 to -2.5 is osteopenia; typical left/right lean imbalance is up to 0.5 lbs for arms and 1.5 lbs for legs. Total-body BMD is not the hip/spine DEXA used for osteoporosis screening — say so if you comment on bone.
 
-Write 3-4 short paragraphs, in order of importance:
-1. The headline change versus the previous scan, with specific numbers and % change: fat mass against lean mass, body fat %, and where the lean went by region (arms, legs, trunk). If this is the first scan, describe where the baseline sits instead.
-2. Fat distribution and visceral fat — android vs gynoid, A/G ratio, VAT — and what those levels mean for metabolic risk.
-3. Symmetry and bone: the left/right lean differences against the typical ranges above and what to do about them in training; bone density context in a sentence or two.
-4. Attribution and next steps: how much of any lean change is plausibly tissue rather than water and glycogen (creatine, carbohydrate, HGH-related fluid), how the DEXA squares with the scale and Withings readings around each scan, what in the protocol and training context above most likely drove the change, and what to watch or change before the next scan — including when to rescan.
+Write the summary in three parts, in this order:
 
-Be factual, specific and concise, and keep the whole thing to roughly 350 words — the dashboard shows it above the scan, so it has to be read in a minute, not studied. If little changed, say so briefly — do not manufacture concerns. No greeting, no closing, no medical-advice disclaimers or "consult your doctor" boilerplate. Plain text only — no markdown, no headers, no bullet characters.`
+1. The verdict, as an opening paragraph with no label: in two or three sentences, the headline change versus the previous scan with the specific numbers — fat mass against lean mass, and body fat % — and what it says about the goal above when one is stated. If this is the first scan, say where the baseline sits instead.
+
+2. These sections, each one short paragraph, leaving out any that has nothing to say:
+- Lean mass: where the lean went by region (arms, legs, trunk), and the left/right differences against the typical ranges above.
+- Fat distribution: android against gynoid, the A/G ratio and VAT, and what those levels mean for metabolic risk.
+- Bone: bone density in a sentence or two.
+- What drove it: how much of any lean change is plausibly tissue rather than water and glycogen (creatine, carbohydrate, HGH-related fluid), how the DEXA squares with the scale and Withings readings around each scan, and what in the protocol and training context above most likely drove the change — the likely driver, not a certainty.
+
+3. A final section of steps: the few things worth changing or watching before the next scan — in training (a lagging side or region), in intake, in the protocol — and when to rescan. Three or four at most, each a sentence or two.
+
+Give a change in pounds, with a percent where it helps the reader judge its size; body fat % and the regional fat percentages are themselves percentages, so give their change in points. Each figure is covered once, in the section it belongs to.
+
+Be factual and specific. Length follows the scan: one with a previous scan to compare against runs to roughly 350-500 words, steps included, and a first scan or one where little changed is shorter — say so briefly, and do not manufacture concerns. The dashboard shows it above the scan, so every sentence should tell the reader something to act on or to watch. Write dates in prose as "Sep 30", not "2026-09-30". No greeting, no closing, no medical-advice disclaimers or "consult your doctor" boilerplate.
+
+Formatting: the dashboard renders Markdown. Every section after the opening paragraph starts with its name in bold on a line of its own (**Lean mass**), with a blank line above and below it; the last section is named **What to do** and is a numbered list. Bold the few figures the reader should not miss, not every number. No # headings, no tables, no code blocks.`
 }

@@ -148,7 +148,7 @@ export default defineEventHandler(async (event) => {
     // Anthropic recommends, so `response.model` is the one that wrote the text.
     response = await createAnthropic(SUMMARY_CLIENT_OPTIONS).beta.messages.create({
       model: AI_MODELS.summary,
-      // Same budget as the labs summary: 3-4 paragraphs of prose plus adaptive thinking.
+      // Same budget as the labs summary: a few short sections of prose plus adaptive thinking.
       max_tokens: 16_000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',

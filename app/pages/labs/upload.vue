@@ -218,6 +218,12 @@
             >
               {{ entry.unit }}
             </p>
+            <p
+              v-if="entry.converted"
+              class="mt-1 text-micro text-warn leading-tight"
+            >
+              {{ entry.converted }}
+            </p>
             <!-- What the report printed beside the value (item 72): lab, assay, its own range. -->
             <p
               v-if="entry.provenance"
@@ -371,7 +377,7 @@
 
 <script setup lang="ts">
 import type { QualitativeResult } from '#shared/types/labs'
-import { readingProvenanceText, type Readings } from '#shared/utils/labReadings'
+import { printedUnitDiffers, readingProvenanceText, type Readings } from '#shared/utils/labReadings'
 import { BIOMARKERS } from '~/data/biomarkers'
 import { dexaFieldMeta } from '~/data/dexa'
 
@@ -507,6 +513,9 @@ interface PreviewEntry {
   qualifier?: string
   /** "Quest · immunoassay · printed range 264–916 ng/dL", for the cell's foot line. */
   provenance?: string
+  /** Set when the report printed the value in another unit than the stored one, so the figure
+   * shown was converted by the extraction: the one step worth reading against the PDF. */
+  converted?: string
 }
 
 // The top-level DEXA groups in report order, flattened to dotted paths ('total.body_fat_pct').
@@ -541,7 +550,11 @@ const previewEntries = computed<PreviewEntry[]>(() => {
     .map(([key, value]) => {
       const meta = BIOMARKERS[key]
       const prov = res.readings?.[key]
-      return { key, value, label: meta?.label ?? key, unit: meta?.unit ?? 'unrecognized key', known: !!meta, qualifier: prov?.qualifier, provenance: readingProvenanceText(prov) || undefined }
+      return {
+        key, value, label: meta?.label ?? key, unit: meta?.unit ?? 'unrecognized key', known: !!meta, qualifier: prov?.qualifier,
+        converted: printedUnitDiffers(prov, meta?.unit) ? `printed in ${prov!.unit}: check the conversion` : undefined,
+        provenance: readingProvenanceText(prov) || undefined
+      }
     })
 })
 

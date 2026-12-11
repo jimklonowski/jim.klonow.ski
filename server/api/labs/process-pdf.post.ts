@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { BIOMARKERS } from '../../../app/data/biomarkers'
 import { sanitizeReadings } from '#shared/utils/labReadings'
 import { normalizeAbsDifferential } from '#shared/utils/labsUnits'
 import { isIsoDate } from '#shared/utils/time'
@@ -23,30 +24,10 @@ function buildPdfFilename(originalName: string, date: string | null, contentHash
   return `${date ? `${date}-` : ''}${base}-${contentHash}.pdf`
 }
 
-// The response shape is enforced by structured outputs (the *_SCHEMA constants below), so the
-// prompts only say what goes in each field. They used to ask for "ONLY valid JSON" and parse the
-// reply as text, which turned a stray code fence or a cut-off object into an opaque 502.
-const EXTRACTION_PROMPT = `Extract every biomarker value from this lab report PDF.
-
-Rules:
-- date: specimen collection date
-- fasting: true if the report indicates a fasting specimen in ANY wording — Quest prints "FASTING: YES", other labs (e.g. CHW) print "Fasting", "Fasting: Y", "Patient fasting", or a fasting note beside glucose/lipids. false if it says FASTING: NO / non-fasting, or carries no fasting information at all
-- For values like "<10", use the number 10
-- For values like ">X", use X
-- Units: convert to the unit the site stores. ABSOLUTE NEUTROPHILS/LYMPHOCYTES/MONOCYTES/EOSINOPHILS/BASOPHILS are stored in cells/uL — if the report gives them in K/uL, x10E3/uL, x10^3/uL or thousand/uL, multiply by 1000 (1.6 K/uL → 1600). WHITE BLOOD CELL COUNT and PLATELET COUNT are stored in K/uL; RED BLOOD CELL COUNT in M/uL
-- Lab names vary between labs ("Neutrophils Absolute", "Neut Abs" and "ANC" are all ABSOLUTE NEUTROPHILS) — match by meaning, not exact wording, but never invent a marker the report doesn't contain
-- Estradiol has two keys by assay: a result labelled ultrasensitive, sensitive, LC/MS/MS or LC-MS/MS (Quest "Estradiol, Ultrasensitive LC/MS/MS", order code 30289) is ESTRADIOL, ULTRASENSITIVE; a plain "Estradiol" by immunoassay is ESTRADIOL. Never put one under the other's key
-- Only include markers actually present in the report
-- markers: one entry per numeric result, key being one of the exact key names below, and beside the value what the report printed (provenance):
-  - qualifier: "<" when the report printed the value as "<X" (a floor), ">" for ">X" (a ceiling), otherwise "". The value itself is the bare number either way
-  - unit: the unit exactly as printed next to the value ("ng/dL", "x10E3/uL"), "" if none
-  - ref_low / ref_high: the reference range the report prints for that result, each null when that end is not printed ("<39" is ref_high 39 and ref_low null)
-  - assay: the method when the test name or a footnote names one — "LC/MS/MS", "immunoassay", "ECLIA", "ultrasensitive" — otherwise ""
-- lab: the laboratory that issued the report, one word as it brands itself ("Quest", "CHW", "Labcorp"), "" if it cannot be told
-- qualitative is for any test result that is NOT a plain number — genetic/mutation analyses, antibody positive/negative, presence/absence findings, or any other categorical result. Use the report's own test name for "name" and its exact reported result (e.g. "Negative", "Heterozygous", "Detected") for "result". Leave the list empty if there are no such results.
-
-Use EXACTLY these key names (lab name → key):
-GLUCOSE → glucose
+// The bloodwork keys, one "LAB NAME → key" line each. Adding a marker is a line here and an entry
+// in BIOMARKERS (app/data/biomarkers.ts): the response schema's key enum and the unit printed
+// beside each key in the prompt are both read off this list, so neither can drift from it.
+const BLOODWORK_KEY_LIST = `GLUCOSE → glucose
 HEMOGLOBIN A1c → hba1c
 INSULIN → insulin
 UREA NITROGEN (BUN) → bun
@@ -128,6 +109,42 @@ PSA → psa
 VITAMIN B12 → vitamin_b12
 FOLATE (FOLIC ACID) → folate`
 
+/** The bloodwork keys, read off the list above. */
+const BLOODWORK_KEYS = [...BLOODWORK_KEY_LIST.matchAll(/→ (\w+)$/gm)].map(m => m[1]!)
+
+// Each line with the unit the site stores that marker in: "FERRITIN → ferritin [ng/mL]". The
+// prompt used to say "convert to the unit the site stores" and name that unit for eight markers
+// of eighty (the prompt audit, PA10); the catalogue names it for all of them. A ratio has none.
+const KEY_LINES_WITH_UNITS = BLOODWORK_KEY_LIST.replace(/→ (\w+)$/gm, (line, key: string) => {
+  const unit = BIOMARKERS[key]?.unit
+  return unit ? `${line} [${unit}]` : line
+})
+
+// The response shape is enforced by structured outputs (the *_SCHEMA constants below), so the
+// prompts only say what goes in each field. They used to ask for "ONLY valid JSON" and parse the
+// reply as text, which turned a stray code fence or a cut-off object into an opaque 502.
+const EXTRACTION_PROMPT = `Extract every biomarker value from this lab report PDF.
+
+Rules:
+- date: specimen collection date
+- fasting: true if the report indicates a fasting specimen in ANY wording — Quest prints "FASTING: YES", other labs (e.g. CHW) print "Fasting", "Fasting: Y", "Patient fasting", or a fasting note beside glucose/lipids. false if it says FASTING: NO / non-fasting, or carries no fasting information at all
+- For values like "<10", use the number 10
+- For values like ">X", use X
+- Units: each key below is followed, in brackets, by the unit the site stores it in. When the report prints a result in another unit of the same quantity, convert the value to the stored unit: ABSOLUTE NEUTROPHILS/LYMPHOCYTES/MONOCYTES/EOSINOPHILS/BASOPHILS given in K/uL, x10E3/uL, x10^3/uL or thousand/uL are multiplied by 1000 (1.6 K/uL → 1600 cells/uL); a free testosterone in ng/dL is multiplied by 10 (15.2 ng/dL → 152 pg/mL); an hs-CRP in mg/dL is multiplied by 10. The same unit spelled another way is not a conversion (ug/dL is mcg/dL, x10E3/uL and Thousand/uL are K/uL, Million/uL is M/uL, uIU/mL is mIU/L, IU/L is mIU/mL). Convert only by a fixed factor you are sure of. Where there is none (Lp(a) in mg/dL against nmol/L is mass against particle count), give the value as printed. Either way the "unit" field below still records the unit as the report printed it, so the upload preview can show that the two differ
+- Lab names vary between labs ("Neutrophils Absolute", "Neut Abs" and "ANC" are all ABSOLUTE NEUTROPHILS) — match by meaning, not exact wording, but never invent a marker the report doesn't contain
+- Estradiol has two keys by assay: a result labelled ultrasensitive, sensitive, LC/MS/MS or LC-MS/MS (Quest "Estradiol, Ultrasensitive LC/MS/MS", order code 30289) is ESTRADIOL, ULTRASENSITIVE; a plain "Estradiol" by immunoassay is ESTRADIOL. Never put one under the other's key
+- Only include markers actually present in the report
+- markers: one entry per numeric result, key being one of the exact key names below, and beside the value what the report printed (provenance):
+  - qualifier: "<" when the report printed the value as "<X" (a floor), ">" for ">X" (a ceiling), otherwise "". The value itself is the bare number either way
+  - unit: the unit exactly as printed next to the value ("ng/dL", "x10E3/uL"), before any conversion, "" if none
+  - ref_low / ref_high: the reference range the report prints for that result, as printed and never converted, each null when that end is not printed ("<39" is ref_high 39 and ref_low null)
+  - assay: the method when the test name or a footnote names one — "LC/MS/MS", "immunoassay", "ECLIA", "ultrasensitive" — otherwise ""
+- lab: the laboratory that issued the report, one word as it brands itself ("Quest", "CHW", "Labcorp"), "" if it cannot be told
+- qualitative is for any test result that is NOT a plain number — genetic/mutation analyses, antibody positive/negative, presence/absence findings, or any other categorical result. Use the report's own test name for "name" and its exact reported result (e.g. "Negative", "Heterozygous", "Detected") for "result". Leave the list empty if there are no such results.
+
+Use EXACTLY these key names (lab name → key [stored unit]):
+${KEY_LINES_WITH_UNITS}`
+
 const DEXA_EXTRACTION_PROMPT = `Extract the data from this DEXA/DXA body composition scan report. All masses in pounds, all percentages as plain numbers (20.2 for 20.2%).
 
 Rules:
@@ -168,8 +185,6 @@ const str: JsonSchema = { type: 'string' }
 const obj = (properties: Record<string, JsonSchema>): JsonSchema =>
   ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
 
-/** The bloodwork keys, read off the prompt's own "LAB NAME → key" list so the two can't drift. */
-const BLOODWORK_KEYS = [...EXTRACTION_PROMPT.matchAll(/→ (\w+)$/gm)].map(m => m[1]!)
 const ECHO_KEYS = ['la_volume_index', 'lv_mass_index', 'e_e_prime_ratio', 'ivs_thickness', 'ejection_fraction']
 
 const markerList = (keys: string[]): JsonSchema => ({ type: 'array', items: obj({ key: { type: 'string', enum: keys }, value: num }) })

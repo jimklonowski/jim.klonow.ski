@@ -2,7 +2,7 @@
 // text helpers, and that a printed bound censors a reading everywhere isCensored is asked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isBoundReading, printedRangeNote, readingProvenanceText, readingRangeText, readingValueText, sanitizeReadings, unitKey, usualLab } from '../shared/utils/labReadings.ts'
+import { isBoundReading, printedRangeNote, printedUnitDiffers, readingProvenanceText, readingRangeText, readingValueText, sanitizeReadings, unitKey, usualLab } from '../shared/utils/labReadings.ts'
 import { isCensored } from '../shared/utils/labNotes.ts'
 import { cellText, ledgerRows } from '../shared/utils/drawLedger.ts'
 
@@ -91,4 +91,17 @@ test('a printed bound censors the reading: isCensored, and the ledger daggers it
   ], [], [])
   assert.equal(cellText(rows[1].cells.testosterone_total), '>1500†', 'printed with its sign (audit #44 item 23)')
   assert.equal(cellText(rows[0].cells.testosterone_total), '980 (−200)', 'Oct diffs against Aug, not the ceiling')
+})
+
+// The prompt audit, PA10. The pairs are the units the reports on file print (re-extracted
+// 2026-12-10) beside the unit the site stores: only a real change of scale is a conversion.
+test('a printed unit differs from the stored one only when the scale does', () => {
+  const same = [['x1000/uL', 'K/uL'], ['x10\'3/microL', 'K/uL'], ['Thousand/uL', 'K/uL'], ['x10E3/uL', 'K/uL'], ['xmil/uL', 'M/uL'], ['x10\'6/microL', 'M/uL'], ['Million/uL', 'M/uL'], ['x10E6/uL', 'M/uL'],
+    ['mEq/L', 'mmol/L'], ['IU/L', 'U/L'], ['ug/dL', 'mcg/dL'], ['uIU/mL', 'mIU/L'], ['mL/min/1.73', 'mL/min/1.73m²'], ['mL/min/1.73m2', 'mL/min/1.73m²'], ['ng/dL', 'ng/dL']]
+  for (const [printed, stored] of same) assert.equal(printedUnitDiffers({ unit: printed }, stored), false, `${printed} is ${stored}`)
+  const converted = [['x10E3/uL', 'cells/uL'], ['x1000/uL', 'cells/uL'], ['ng/dL', 'pg/mL'], ['mg/dL', 'mg/L'], ['mg/dL', 'nmol/L']]
+  for (const [printed, stored] of converted) assert.equal(printedUnitDiffers({ unit: printed }, stored), true, `${printed} is not ${stored}`)
+  assert.equal(printedUnitDiffers({ unit: 'ratio' }, ''), false, 'a ratio has no stored unit to differ from')
+  assert.equal(printedUnitDiffers({ ref_high: 39 }, 'pg/mL'), false, 'no printed unit on file')
+  assert.equal(printedUnitDiffers(null, 'pg/mL'), false)
 })

@@ -1,6 +1,7 @@
 // Derived markers (app/data/biomarkers.ts computeMarkers) — computed at read time, never stored.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { BIOMARKERS, computeMarkers, isEchoOnly, statusLabel } from '../app/data/biomarkers.ts'
 import { PSA_FIRST_YEAR_RISE, PSA_REFERRAL, PSA_VELOCITY_WATCH } from '../shared/utils/clinicalCalcs.ts'
 
@@ -72,4 +73,17 @@ test('OPT is earned inside the optimal band; in range otherwise reads IN (audit 
   // A one-sided optimal band (hs-CRP: optimal below 0.5).
   assert.equal(statusLabel(0.3, BIOMARKERS.hs_crp), 'OPT')
   assert.equal(statusLabel(0.8, BIOMARKERS.hs_crp), 'IN')
+})
+
+// The prompt audit, PA10: the extraction prompt prints each key's stored unit, read from the
+// catalogue. A key in the handler's list with no catalogue entry would go out with no unit, and
+// its value would be dropped on the save.
+test('every key the PDF extraction can return is a marker in the catalogue', () => {
+  const src = readFileSync(new URL('../server/api/labs/process-pdf.post.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const list = /const BLOODWORK_KEY_LIST = `([^`]+)`/.exec(src)?.[1] ?? ''
+  const keys = [...list.matchAll(/→ (\w+)$/gm)].map(m => m[1])
+  assert.ok(keys.length > 70, `the list was found (${keys.length} lines)`)
+  assert.deepEqual(keys.filter(k => !BIOMARKERS[k]), [], 'keys with no catalogue entry')
+  assert.deepEqual(keys.filter(k => BIOMARKERS[k]?.computed), [], 'a computed marker is never read off a report')
+  assert.equal(list.split('\n').every(l => /^.+ → \w+$/.test(l)), true, 'every line is "LAB NAME → key"')
 })

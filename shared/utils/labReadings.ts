@@ -103,7 +103,13 @@ export function readingRangeText(prov: ReadingProvenance | null | undefined): st
   return ''
 }
 
-/** Spellings of one unit that the labs print differently; the figures are on the same scale. */
+/**
+ * Spellings of one unit that the labs print differently; the figures are on the same scale. The
+ * second group is what the reports on file print (re-extracted 2026-12-10): the 2021 panels
+ * "x1000/uL" and "xmil/uL", the 2025 ones "x10'3/microL", CHW "IU/L" for the enzymes and an eGFR
+ * with no "m2". mEq/L equals mmol/L only for a monovalent ion, which is every marker the site
+ * stores in mmol/L (sodium, potassium, chloride, CO2).
+ */
 const UNIT_ALIASES: Record<string, string> = {
   'thousand/ul': 'k/ul',
   'x10e3/ul': 'k/ul',
@@ -113,13 +119,33 @@ const UNIT_ALIASES: Record<string, string> = {
   '10^6/ul': 'm/ul',
   'uiu/ml': 'miu/l',
   'ug/dl': 'mcg/dl',
-  'ug/l': 'ng/ml'
+  'ug/l': 'ng/ml',
+
+  'x1000/ul': 'k/ul',
+  'x10\'3/ul': 'k/ul',
+  'xmil/ul': 'm/ul',
+  'x10\'6/ul': 'm/ul',
+  'iu/l': 'u/l',
+  'meq/l': 'mmol/l',
+  'ml/min/1.73': 'ml/min/1.73m2'
 }
 
 /** A unit reduced to what it measures in: case, spacing, µ and the labs' own spellings folded. */
 export function unitKey(unit: string | null | undefined): string {
-  const u = (unit ?? '').toLowerCase().replace(/\s+/g, '').replace(/[µμ]/g, 'u').replace(/²/g, '2')
+  const u = (unit ?? '').toLowerCase().replace(/\s+/g, '').replace(/[µμ]/g, 'u').replace(/²/g, '2').replace(/microl$/, 'ul')
   return UNIT_ALIASES[u] ?? u
+}
+
+/**
+ * True when the report printed a reading in a unit that is not the one the site stores the
+ * marker in, spellings aside. The extraction converts such a value (a differential in K/uL, a
+ * free testosterone in ng/dL), and a conversion is the one step of an upload nothing else checks:
+ * the preview says so beside the figure, so it is read against the PDF before it is saved (the
+ * prompt audit, PA10). False when either unit is not on file.
+ */
+export function printedUnitDiffers(prov: ReadingProvenance | null | undefined, storedUnit: string | null | undefined): boolean {
+  if (!prov?.unit || !storedUnit) return false
+  return unitKey(prov.unit) !== unitKey(storedUnit)
 }
 
 /** The range a reading was judged on: the site's catalogue entry for the marker. */
