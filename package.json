@@ -1,6 +1,6 @@
 {
   "name": "jim-klonow-ski",
-  "version": "2026.12.10",
+  "version": "2026.12.11",
   "author": "Jim Klonowski <jim@jimklonowski.com>",
   "private": true,
   "type": "module",
@@ -50,7 +50,7 @@
     "@iconify-json/lucide": "^1.2.165",
     "@iconify-json/simple-icons": "^1.2.106",
     "@nuxt/eslint": "^1.17.0",
-    "@nuxt/ui": "^4.13.1",
+    "@nuxt/ui": "^4.13.2",
     "@nuxtjs/seo": "6.1.0",
     "@types/node": "^24.19.4",
     "@types/three": "^0.187.0",
@@ -64,7 +64,7 @@
     "typescript": "^6.0.3",
     "vue": "catalog:",
     "vue-tsc": "^3.4.1",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.173.0"
   },
   "packageManager": "pnpm@11.7.0"
 }
