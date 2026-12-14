@@ -299,6 +299,39 @@
   .tui-btn-accent:hover {
     background: var(--color-accent-bg-hover);
   }
+  /* A weekday chip (WeekdayPicker, the cycle form's compound rows), its state read off
+     aria-pressed so the two cannot drift. ON is a filled block; OFF is an empty box with the
+     letter struck through. Both used to be an outline, told apart only by the outline's colour,
+     and a row of seven lit days gave nothing to compare against. */
+  .tui-day {
+    width: 1.5rem;
+    height: 1.5rem;
+    font-size: calc(10px * var(--type-scale));
+    border: 1px solid var(--color-line-input);
+    color: var(--color-faint);
+    text-decoration: line-through;
+    cursor: pointer;
+    transition: color 0.1s, border-color 0.1s, background-color 0.1s;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  .tui-day:hover {
+    border-color: var(--color-line-accent);
+    color: var(--color-accent);
+  }
+  .tui-day[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    background: var(--color-accent);
+    color: var(--color-bg);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .tui-day[aria-pressed='true']:hover {
+    border-color: var(--color-accent-hover);
+    background: var(--color-accent-hover);
+  }
+
   /* On a touch screen a button answers taps from at least 44px each way, drawn no bigger:
      a pseudo-element takes them. The `tap` utility below, built in — and held back the same
      way where a neighbour is close (`[--tap-l:0px]`). */

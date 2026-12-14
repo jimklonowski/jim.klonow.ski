@@ -148,11 +148,10 @@
                     v-for="d in WEEKDAY_ORDER"
                     :key="d"
                     type="button"
-                    class="w-6 h-6 text-micro border cursor-pointer transition-colors"
-                    :class="item.weekdays.includes(d)
-                      ? 'border-line-accent text-accent bg-inset'
-                      : 'border-line-soft text-faint hover:text-accent'"
+                    class="tui-day"
                     :aria-pressed="item.weekdays.includes(d)"
+                    :aria-label="DAY_NAMES[d]"
+                    :title="`${DAY_NAMES[d]}: ${item.weekdays.includes(d) ? 'on' : 'off'}`"
                     @click="toggleDay(item, d)"
                   >{{ DAY_LETTERS[d] }}</button>
                 </span>
@@ -248,6 +247,7 @@ const emit = defineEmits<{ saved: [] }>()
 // Monday-first, the way a dosing week reads (MON+THU); indices stay the stored 0=Sun form.
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
 const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 const PRECISION_OPTIONS: Array<{ value: StartPrecision, label: string }> = [
   { value: 'day', label: 'exact date' },

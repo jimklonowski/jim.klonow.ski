@@ -165,8 +165,17 @@
                     @click="history[row.item.id] = !history[row.item.id]"
                   >{{ history[row.item.id] ? 'hide' : `${row.versions.length} version${row.versions.length === 1 ? '' : 's'}` }}</button>
                   <template v-if="canEdit">
+                    <!-- An item on hand has nothing running to change: its one dated action is
+                         starting it, which also takes it out of ON HAND. -->
                     <button
-                      v-if="row.item.kind !== 'as_needed' && !row.stopped"
+                      v-if="row.item.on_hand && row.item.kind !== 'as_needed'"
+                      type="button"
+                      class="text-meta text-faint hover:text-accent cursor-pointer tui-row-action"
+                      :aria-label="`Start taking ${row.item.name}`"
+                      @click="openStart(row)"
+                    >start</button>
+                    <button
+                      v-else-if="row.item.kind !== 'as_needed' && !row.stopped"
                       type="button"
                       class="text-meta text-faint hover:text-accent cursor-pointer tui-row-action"
                       :aria-label="`Change ${row.item.name}`"
@@ -400,6 +409,12 @@
           >
             A new version starts on this day; whatever is running closes the day before. Earlier days keep their old dose and cadence.
           </p>
+          <p
+            v-else-if="versionForm.mode === 'start'"
+            class="text-small text-muted"
+          >
+            It leaves ON HAND · NOT TAKING and counts as taken from this day. Nothing before it is recorded as taken.
+          </p>
 
           <div class="grid grid-cols-2 gap-3">
             <UFormField
@@ -441,7 +456,7 @@
 
           <UFormField
             :label="versionForm.mode === 'stop' ? 'Stop note' : 'Note'"
-            :help="versionForm.mode === 'stop' ? 'Read by the AI prompts once it has ended — why it stopped' : 'Read by the AI prompts for this version — why it changed'"
+            :help="versionForm.mode === 'stop' ? 'Read by the AI prompts once it has ended — why it stopped' : `Read by the AI prompts for this version — why it ${versionForm.mode === 'start' ? 'started' : 'changed'}`"
           >
             <UTextarea
               v-model="versionForm.note"
@@ -688,7 +703,7 @@ const { run: saveItem, pending: savingItem } = useSaveAction(async () => {
   itemModalOpen.value = false
 }, { success: () => itemForm.id ? 'Protocol item updated' : 'Added to the protocol' })
 
-type VersionMode = 'change' | 'stop' | 'resume' | 'edit'
+type VersionMode = 'change' | 'start' | 'stop' | 'resume' | 'edit'
 
 interface VersionForm {
   id?: number
@@ -717,6 +732,7 @@ const versionModalOpen = versionGuard.guardOpen(ref(false))
 
 const versionTitle = computed(() => ({
   change: `Change ${versionForm.itemName} from a date`,
+  start: `Start taking ${versionForm.itemName}`,
   stop: `Stop ${versionForm.itemName}`,
   resume: `Resume ${versionForm.itemName}`,
   edit: `Edit a version of ${versionForm.itemName}`
@@ -740,6 +756,21 @@ function openVersion(row: Row, mode: VersionMode, seed: Partial<VersionForm>) {
 function openChange(row: Row) {
   const base = row.current ?? row.last
   openVersion(row, 'change', { dose_label: base?.dose_label ?? '', weekdays: parseWeekdays(base?.weekdays ?? null) ?? [...DAILY] })
+}
+
+/**
+ * Start an item that was on hand, seeded with the dose it was held at. The request is the same
+ * new open version a change sends; the server sees the item is on hand, takes the flag off and
+ * makes its placeholder version the first run (version.post.ts).
+ */
+function openStart(row: Row) {
+  // The placeholder is rewritten, so the form opens on exactly what it holds — its note too, and
+  // no days where it had none (a freeform schedule lives in the note). With only an ended run to
+  // go by, the start is a new version and opens the way a change does.
+  const held = row.current
+  openVersion(row, 'start', held
+    ? { dose_label: held.dose_label ?? '', weekdays: parseWeekdays(held.weekdays) ?? [], note: held.note ?? '' }
+    : { dose_label: row.last?.dose_label ?? '', weekdays: parseWeekdays(row.last?.weekdays ?? null) ?? [...DAILY] })
 }
 
 /** Close the running version on a day; the stop note lands on the item for the prompts. */
@@ -795,7 +826,7 @@ const { run: saveVersion, pending: savingVersion } = useSaveAction(async () => {
   versionGuard.markClean()
   versionModalOpen.value = false
 }, {
-  success: () => ({ change: 'Changed', stop: 'Stopped', resume: 'Resumed', edit: 'Version updated' })[versionForm.mode]
+  success: () => ({ change: 'Changed', start: 'Started — off the on-hand list', stop: 'Stopped', resume: 'Resumed', edit: 'Version updated' })[versionForm.mode]
 })
 
 const { run: deleteItem } = useSaveAction(async (row: Row) => {
