@@ -22,10 +22,17 @@
         aria-hidden="true"
         class="ml-auto shrink-0 text-ghost group-hover:text-accent transition-colors"
       >⤢</span>
+      <!-- `averaged`: the figure is the end of the smoothed line, not the latest reading, and
+           says so beside itself (audit #44 item 81) — the picker that turned it on may be a
+           screen away. -->
       <span
         class="shrink-0"
         :class="[expandable ? '' : 'ml-auto', accent ? 'text-accent' : 'text-hi']"
-      >{{ value }}</span>
+      ><span
+        v-if="marked"
+        class="text-faint mr-1.5"
+        data-tile-avg
+      >7d avg</span>{{ value }}</span>
     </div>
 
     <div
@@ -62,6 +69,7 @@
     :unit="unit"
     :value="value"
     :accent="accent"
+    :averaged="marked"
     :series="series"
     :data="chartData"
     :x-axis-key="xKey"
@@ -93,6 +101,8 @@ const props = withDefaults(defineProps<{
   value: string
   /** Render the value in accent (a reading that's in a good place). */
   accent?: boolean
+  /** `value` is the trailing average the 7d avg toggle draws, not the latest reading: mark it. */
+  averaged?: boolean
   /** One entry per line. Multi-series tiles (BP) pass two. */
   series: Array<{ key: string, name: string, color?: string }>
   /** Rows keyed by `date` (the axis label) plus one field per series key. Rows that also carry
@@ -130,6 +140,7 @@ const props = withDefaults(defineProps<{
   spanKeys?: string[]
 }>(), {
   spanKeys: undefined,
+  averaged: false,
   yBands: () => [],
   yRules: () => [],
   bandNote: undefined,
@@ -144,6 +155,9 @@ const props = withDefaults(defineProps<{
 })
 
 const open = ref(false)
+
+/** No mark on a tile with nothing to average. */
+const marked = computed(() => props.averaged && props.value !== '—')
 
 const categories = computed(() =>
   Object.fromEntries(props.series.map(s => [s.key, { name: s.name, color: s.color ?? CHART_ACCENT }]))

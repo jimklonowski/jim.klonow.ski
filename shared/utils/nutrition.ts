@@ -531,6 +531,36 @@ export function nutritionIsEstimated(n: DayNutrition): boolean {
   return n.meals.some(m => m.estimate?.source === 'ai')
 }
 
+/** Whose figures a set of days runs on: the meals that carry one, and how many of those are the model's. */
+export interface MealSourceMix {
+  meals: number
+  model: number
+}
+
+export function mealSourceMix(days: DayNutrition[]): MealSourceMix {
+  const mix: MealSourceMix = { meals: 0, model: 0 }
+  for (const day of days) {
+    for (const m of day.meals) {
+      if (!m.estimate) continue
+      mix.meals++
+      if (m.estimate.source === 'ai') mix.model++
+    }
+  }
+  return mix
+}
+
+/**
+ * The mix in words, for a chart's caption (audit #44 item 81: the trends page said "model
+ * estimates" over a range whose every figure came off a label). The library's label figures and
+ * the hand entries are figures; only the model's are estimates, and those are counted.
+ */
+export function mealSourceCaption(mix: MealSourceMix): string {
+  if (!mix.meals) return ''
+  if (!mix.model) return 'label and hand-entered figures per meal'
+  if (mix.model === mix.meals) return '≈ model estimates per meal'
+  return `≈ model estimates for ${mix.model} of ${mix.meals} meals, label or hand-entered figures for the rest`
+}
+
 /**
  * The meal a plate logged right now most likely is: breakfast before 10:30, lunch to 15:00,
  * dinner after. Drives which "+ add" the hub highlights; snacks are always explicit.

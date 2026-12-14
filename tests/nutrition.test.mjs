@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   dayNutrition, fmtEstimate, fmtKcal, fmtMacros, indexEstimates, isDayDone, knownMeals, lookupEstimate, mealHistory,
-  mealParts, nutritionAverage, nutritionWindow, resolveMealText, slotForTime, splitCount, splitParts, suggestMeal, unestimatedMeals
+  mealParts, mealSourceCaption, mealSourceMix, nutritionAverage, nutritionWindow, resolveMealText, slotForTime, splitCount, splitParts, suggestMeal, unestimatedMeals
 } from '../shared/utils/nutrition.ts'
 import { mealKey, splitQuantity } from '../shared/utils/mealKey.ts'
 import { LIBRARY_TEXTS, MEAL_LIBRARY, libraryLookup } from '../shared/utils/mealLibrary.ts'
@@ -638,4 +638,22 @@ test('the Fairlife shake by any of its names is the bottle\'s label, sodium and 
     assert.ok(e, `${text} is known`)
     assert.deepEqual([e.source, e.kcal, e.protein_g, e.carbs_g, e.fat_g, e.sodium_mg, e.fiber_g], ['library', 150, 30, 4, 2.5, 230, 1], text)
   }
+})
+
+test('a caption names whose figures the days run on, and counts the model\'s', () => {
+  const libText = LIBRARY_TEXTS[0]
+  const index = indexEstimates([
+    est('alpha plate', 1000, 50, 100, 30),
+    est('bravo plate', 500, 25, 50, 15, { source: 'manual' })
+  ])
+  const day = food => dayNutrition({ food }, index)
+  // Label figures and hand entries are figures, not estimates; a meal with no figure is not counted.
+  const labels = [day({ lunch: libText, dinner: 'bravo plate' }), day({ lunch: 'bravo plate', dinner: 'nothing on file for this' })]
+  assert.deepEqual(mealSourceMix(labels), { meals: 3, model: 0 })
+  assert.equal(mealSourceCaption(mealSourceMix(labels)), 'label and hand-entered figures per meal')
+  const mixed = [...labels, day({ dinner: 'alpha plate' })]
+  assert.deepEqual(mealSourceMix(mixed), { meals: 4, model: 1 })
+  assert.equal(mealSourceCaption(mealSourceMix(mixed)), '≈ model estimates for 1 of 4 meals, label or hand-entered figures for the rest')
+  assert.equal(mealSourceCaption(mealSourceMix([day({ dinner: 'alpha plate' })])), '≈ model estimates per meal')
+  assert.equal(mealSourceCaption(mealSourceMix([])), '')
 })

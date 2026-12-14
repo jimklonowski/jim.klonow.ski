@@ -15,7 +15,11 @@
           >{{ value }}<span
             v-if="unit"
             class="text-label text-muted ml-1.5 tracking-normal"
-          >{{ unit }}</span></span>
+          >{{ unit }}</span><span
+            v-if="averaged"
+            class="text-label text-faint ml-1.5 tracking-normal"
+            data-detail-avg
+          >7d avg</span></span>
           <JournalRangePicker :show-notes="showNotes" />
         </div>
 
@@ -113,6 +117,8 @@ const props = withDefaults(defineProps<{
   /** Pre-formatted latest reading, the tile's own. */
   value: string
   accent?: boolean
+  /** `value` is the end of the smoothed line; the LATEST cell below is the raw reading. */
+  averaged?: boolean
   series: Array<{ key: string, name: string, color?: string }>
   /** The tile's chart rows: trimmed to its first and last reading, smoothed when 7d avg is on. */
   data: Row[]
@@ -136,6 +142,7 @@ const props = withDefaults(defineProps<{
   bandNote: undefined,
   unit: '',
   accent: false,
+  averaged: false,
   rawRows: undefined,
   markLines: () => [],
   annotations: () => [],

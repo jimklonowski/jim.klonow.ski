@@ -53,6 +53,7 @@
             :unit="tile.unit"
             :value="tile.value"
             :series="tile.series"
+            :averaged="tile.averaged"
             :rows="vitalRows"
             :raw-rows="vitalRaw"
             :mark-lines="tile.markLines"
@@ -83,14 +84,21 @@
         </p>
       </section>
 
-      <!-- Food: estimates from the meal log (shared/utils/nutrition.ts), sodas included. -->
+      <!-- Food: each meal's figures from the meal log (shared/utils/nutrition.ts), sodas included.
+           The caption says whose figures the charted days run on — labels and hand entries, or
+           how many of the meals are the model's estimates (audit #44 item 81). On its own line:
+           a header's slot does not wrap, and on a phone this sentence ran off the screen. -->
       <section v-if="foodTiles.length">
         <TuiHeader
-          label="FOOD ── meal log, estimated"
+          label="FOOD ── from the meal log"
           :dashes="0"
+        />
+        <p
+          class="mt-1 text-micro text-muted"
+          data-food-sources
         >
-          <span class="text-micro text-muted normal-case">≈ model estimates per meal · days with every meal estimated</span>
-        </TuiHeader>
+          {{ foodCaption }}
+        </p>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 mt-2.5">
           <JournalMetricTile
@@ -100,6 +108,7 @@
             :unit="tile.unit"
             :value="tile.value"
             :series="tile.series"
+            :averaged="tile.averaged"
             :rows="foodRows"
             :raw-rows="foodRaw"
             :annotations="annotations"
@@ -256,6 +265,7 @@
             :unit="tile.unit"
             :value="tile.value"
             :series="tile.series"
+            :averaged="smooth"
             :rows="driverRows"
             :raw-rows="driverRaw"
             :span-keys="tile.pair"
@@ -305,6 +315,7 @@
             :value="tile.value"
             :accent="tile.accent"
             :series="tile.series"
+            :averaged="smooth"
             :rows="healthRows"
             :raw-rows="healthRaw"
             :annotations="annotations"
@@ -399,7 +410,7 @@ import {
   PHASES, PHASE_KEY, PHASE_RATE_KEY, PHASE_RATE_MAX, PHASE_RATE_MIN, PHASE_SINCE_KEY, phaseHasRate, phaseIntent, phaseKcalLine,
   phaseLabel, phaseOn, phaseRead, phaseTrendLine, type Phase
 } from '#shared/utils/phase'
-import { dayNutrition, fmtKcal, hasFullFigures, isDayDone, isWholeDay, nutritionIsEstimated, nutritionWindow } from '#shared/utils/nutrition'
+import { dayNutrition, fmtKcal, hasFullFigures, isDayDone, isWholeDay, mealSourceCaption, mealSourceMix, nutritionWindow } from '#shared/utils/nutrition'
 import { RECOVERY_GREEN_MIN } from '#shared/utils/recovery'
 import { SPLIT_MIN_DAYS, trainingSplit } from '#shared/utils/trainingSplit'
 import { fmtRate, weightTrend } from '#shared/utils/weightTrend'
@@ -427,7 +438,7 @@ const { index: estimateIndex } = await useMealEstimates()
 const { data: dexaData } = await useDexaEntries()
 const { role, isOwner } = await useAuth()
 
-const { inRange, smoothRows, notes, cutoff, metrics: selectedHealthKeys } = useTrendRange()
+const { inRange, smoothRows, smooth, notes, cutoff, metrics: selectedHealthKeys } = useTrendRange()
 const today = useToday()
 
 const entries = computed(() => journalData.value ?? [])
@@ -530,10 +541,14 @@ const BP_BAND_NOTE = 'Tinted bands, on systolic: elevated 120–129, stage 1 130
 type YBand = { from: number, to: number, color: string, opacity?: number }
 const NO_BANDS: { yBands: YBand[], yRules: Array<{ at: number, color: string }>, bandNote: string | undefined } = { yBands: [], yRules: [], bandNote: undefined }
 
+// `averaged`: with 7d avg on, a tile's figure is the last point of its smoothed line, and the
+// tile says so (audit #44 item 81). Weight is its own trend either way, and BP keeps the latest
+// cuff reading — the week's average already rides in its unit, and a second "7d" beside it over
+// the last seven READINGS would be a different number under the same name.
 const vitalTiles = computed(() => {
   const rows = vitalRows.value
-  const sys = latest(rows, 'bp_systolic')
-  const dia = latest(rows, 'bp_diastolic')
+  const sys = latest(vitalRaw.value, 'bp_systolic')
+  const dia = latest(vitalRaw.value, 'bp_diastolic')
   return [
     {
       // The figure is the trend weight and the unit carries its rate; the chart draws the scale
@@ -547,6 +562,7 @@ const vitalTiles = computed(() => {
       ],
       // Only the weight chart carries the lab-draw verticals, per the mock.
       markLines: drawMarkLines.value,
+      averaged: false,
       ...NO_BANDS
     },
     {
@@ -562,6 +578,7 @@ const vitalTiles = computed(() => {
       markLines: [],
       // Cuff readings are taken days apart; the days between are not gaps in a stream.
       connect: true,
+      averaged: false,
       // The expanded chart tints the AHA systolic bands and marks the diastolic stage 1 line.
       yBands: BP_Y_BANDS,
       yRules: BP_Y_RULES,
@@ -573,6 +590,7 @@ const vitalTiles = computed(() => {
       value: fmt(latest(rows, 'rhr')),
       series: [{ key: 'rhr', name: 'RHR', color: CHART_WARN }],
       markLines: [],
+      averaged: smooth.value,
       ...NO_BANDS
     },
     {
@@ -581,6 +599,7 @@ const vitalTiles = computed(() => {
       value: fmt(latest(rows, 'hrv')),
       series: [{ key: 'hrv', name: 'HRV', color: CHART_INDIGO }],
       markLines: [],
+      averaged: smooth.value,
       ...NO_BANDS
     }
   ]
@@ -593,15 +612,22 @@ const vitalTiles = computed(() => {
 // the doctor view (no food) and a fresh sandbox simply don't get the section.
 const FOOD_FIELDS = ['kcal', 'protein_g']
 
-// "est." on the tiles only when a charted day leans on a model figure — label figures aren't estimates.
-const foodEstimated = computed(() => inRange(entries.value).some(e => nutritionIsEstimated(dayNutrition(e, estimateIndex.value))))
-
 /** A day logged through to dinner (isWholeDay), with figures on every meal — isDayDone keeps
  * today out until its dinner is in, which for a past day isWholeDay already covers. */
 function wholeDayNutrition(e: typeof entries.value[number]) {
   const n = dayNutrition(e, estimateIndex.value)
   return hasFullFigures(n) && isWholeDay(e) && isDayDone(e, today.value) ? n : null
 }
+
+// Whose figures the CHARTED days run on (a day left off the line says nothing about it). "est."
+// on the tiles only when one of them leans on a model figure — label figures aren't estimates —
+// and the section's caption counts the meals that do.
+const foodMix = computed(() => mealSourceMix(inRange(entries.value).flatMap((e) => {
+  const n = wholeDayNutrition(e)
+  return n ? [n] : []
+})))
+const foodEstimated = computed(() => foodMix.value.model > 0)
+const foodCaption = computed(() => `${mealSourceCaption(foodMix.value)} · days with a figure on every meal`)
 
 // --- energy balance (audit #43 item 62) ---
 // Every whole day across the history (the windows reach back before the visible range), the
@@ -825,6 +851,7 @@ const foodTiles = computed(() => {
       label: 'Calories',
       unit: foodEstimated.value ? 'kcal est.' : 'kcal',
       value: fmt(latest(rows, 'kcal')),
+      averaged: smooth.value,
       series: [{ key: 'kcal', name: 'kcal', color: CHART_WARN }]
     },
     {
@@ -832,6 +859,7 @@ const foodTiles = computed(() => {
       label: 'Protein',
       unit: foodEstimated.value ? 'g est.' : 'g',
       value: fmt(latest(rows, 'protein_g')),
+      averaged: smooth.value,
       series: [{ key: 'protein_g', name: 'protein', color: CHART_ACCENT }]
     },
     {
@@ -843,6 +871,8 @@ const foodTiles = computed(() => {
         ? `kcal/day · ${ENERGY_WINDOW_DAYS} d${foodEstimated.value ? ' est.' : ''}`
         : `kcal/day · ${balance.value.loggedDays}/${ENERGY_WINDOW_DAYS} d logged`,
       value: balance.value.maintenanceKcal != null ? fmtKcal(balance.value.maintenanceKcal) : '—',
+      // Its own rolling 28 days, whatever the picker says.
+      averaged: false,
       series: [
         { key: 'maintenance', name: 'Maintenance', color: CHART_ACCENT },
         { key: 'intake_avg', name: 'Intake 28 d', color: CHART_WARN },
