@@ -73,7 +73,10 @@ export const zPeptideEntry = z.object({
   compound: zText(80),
   dose: zNumWithDefault(0, s => s.nonnegative()),
   unit: zDoseUnit.default('mg'),
-  site: zText(40).default('')
+  // An oral dose has no site: '' — and null reads as that too. The demo seed stored null on its
+  // capsules, the form sends a dose back as it loaded it, and a refusal here made every day of
+  // the demo's course unsaveable ("peptides.2.site: expected string, received null").
+  site: zText(40).nullish().transform(v => v ?? '')
 })
 
 export const zReconstitutionEntry = z.object({

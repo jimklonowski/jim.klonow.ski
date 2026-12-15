@@ -135,7 +135,7 @@ for (let o = TOTAL_DAYS - 1; o >= 0; o--) {
   }
   // The course: a capsule with breakfast, one day forgotten so the Dosed cell has something to say.
   if (o <= COURSE_START && !chance(0.04)) {
-    addDose('08:30', 'Isotretinoin', 40, 'mg', null)
+    addDose('08:30', 'Isotretinoin', 40, 'mg', '') // an oral dose has no site: '' as the form stores it, never null
   }
   dosesByOffset.set(o, peptides)
 

@@ -128,6 +128,23 @@ test('vitals the form left alone take what the webhook wrote; an edited vital wi
   assert.deepEqual(kept, ['weight', 'HRV'])
 })
 
+test('a vital shown from another source goes back as the row holds it, and is not news', () => {
+  // The form loaded Whoop's 62; the row's own HRV is Apple's 48. Nothing happened elsewhere.
+  const seen = day({ rhr: 55, hrv: 62 })
+  const untouched = mergeDaySave(day({ rhr: 55, hrv: 62 }), seen, seen, { hrv: 48 })
+  assert.equal(untouched.fields.hrv, 48, 'the journal keeps its own figure')
+  assert.deepEqual(untouched.kept, [], 'no "kept what was logged elsewhere" on every save')
+  // A row with no HRV of its own stays without one: Whoop's figure is not copied into it.
+  assert.equal(mergeDaySave(day({ hrv: 62 }), seen, seen, { hrv: null }).fields.hrv, null)
+  // Typed over, the form's figure is the row's.
+  assert.equal(mergeDaySave(day({ rhr: 55, hrv: 50 }), seen, seen, { hrv: 48 }).fields.hrv, 50)
+  assert.equal(mergeDaySave(day({ rhr: 55, hrv: null }), seen, seen, { hrv: 48 }).fields.hrv, null, 'cleared is cleared')
+  // Whoop's night landing while the page was open IS news — and still not written to the row.
+  const arrived = mergeDaySave(day({ hrv: 48 }), day({ hrv: 48 }), day({ hrv: 62 }), { hrv: 48 })
+  assert.deepEqual(arrived.kept, ['HRV'])
+  assert.equal(arrived.fields.hrv, 48)
+})
+
 test('a vital the user cleared stays cleared when nothing arrived elsewhere', () => {
   const base = day({ weight_lbs: 170 })
   const form = day({ weight_lbs: null })

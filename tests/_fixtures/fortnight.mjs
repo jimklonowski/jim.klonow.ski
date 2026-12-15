@@ -72,7 +72,24 @@ export function seedFortnight(db) {
   for (const row of workouts) insert(db, 'workouts', row)
 
   insert(db, 'labs_entries', { date: DAY, fasting: 1, markers: { hematocrit: 49.5, estradiol: 31 }, readings: {} })
-  insert(db, 'dexa_entries', { date: '2026-09-20', weight_lbs: 188.2, total: { fat_pct: 17.6, lean_lbs: 150.1 }, regions: {}, vat: { mass_lbs: 0.9 }, ag_ratio: 0.98 })
+  // A scan as an upload stores it: totals, five regions (android and gynoid carry no lean
+  // figure), VAT, bone, and the left-against-right lean page.
+  insert(db, 'dexa_entries', {
+    date: '2026-09-20',
+    weight_lbs: 188.2,
+    total: { body_fat_pct: 17.6, total_mass_lbs: 187.9, fat_mass_lbs: 33.1, lean_mass_lbs: 147.6, bmc_lbs: 7.2, fat_free_lbs: 154.8 },
+    regions: {
+      arms: { fat_pct: 14.1, fat_lbs: 3.2, lean_lbs: 18.6 },
+      legs: { fat_pct: 16.3, fat_lbs: 10.4, lean_lbs: 50.4 },
+      trunk: { fat_pct: 19.2, fat_lbs: 17.5, lean_lbs: 70.1 },
+      android: { fat_pct: 21, fat_lbs: 2.6 },
+      gynoid: { fat_pct: 18.4, fat_lbs: 5.1 }
+    },
+    vat: { volume_in3: 24.5, fat_mass_lbs: 0.9 },
+    ag_ratio: 0.98,
+    bone_density: { total_bmd: 1.312, t_score: 1.4, z_score: 1.1 },
+    symmetry: { right_arm_lean: 9.6, left_arm_lean: 9, right_leg_lean: 25, left_leg_lean: 25.4 }
+  })
   insert(db, 'vials', { compound: 'hCG', vial_amount: 5000, vial_unit: 'IU', status: 'active', opened_date: '2026-11-10', bac_water_ml: 5, supplier: 'Empower', created_at: STAMP })
   insert(db, 'vials', { compound: 'Testosterone Cypionate', vial_amount: 200, vial_unit: 'mg', quantity: 2, status: 'sealed', created_at: STAMP })
 

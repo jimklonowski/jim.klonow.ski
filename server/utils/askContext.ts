@@ -19,6 +19,7 @@ import { describeTrend, weighInsOf, weightTrend } from '#shared/utils/weightTren
 import { LAB_FACT_LEGEND, labFactLines, readingNotesOn, type FactDraw } from '#shared/utils/labNotes'
 import type { Readings } from '#shared/utils/labReadings'
 import type { ProtocolData } from '#shared/utils/protocolStore'
+import type { AppleEnergyDay } from '#shared/utils/energyBalance'
 
 const avg = mean
 
@@ -110,21 +111,22 @@ async function labBlock(db: D1Database): Promise<string> {
   ].join('\n')
 }
 
-async function dexaLines(db: D1Database): Promise<string[]> {
-  const { results } = await db.prepare(
-    'SELECT date, weight_lbs, total, vat, ag_ratio FROM dexa_entries ORDER BY date ASC'
-  ).all()
-  return (results ?? []).map((r) => {
-    const total = JSON.parse((r.total as string) || '{}') as Record<string, number>
-    const vat = r.vat ? JSON.parse(r.vat as string) as Record<string, number> : null
-    const parts = [
-      `weight ${r.weight_lbs} lbs`,
-      ...Object.entries(total).map(([k, v]) => `${k} ${v}`),
-      vat ? `VAT ${Object.entries(vat).map(([k, v]) => `${k} ${v}`).join(' ')}` : null,
-      r.ag_ratio != null ? `A/G ratio ${r.ag_ratio}` : null
-    ].filter(Boolean)
-    return `${r.date}: ${parts.join(', ')}`
-  })
+/** Every DEXA scan as stored, oldest first: the scan block prints them, the energy balance prices a pound from them. */
+async function dexaScans(db: D1Database): Promise<ScanRow[]> {
+  const { results } = await db.prepare(`SELECT ${SCAN_COLUMNS} FROM dexa_entries ORDER BY date ASC`).all<ScanRow>()
+  return results ?? []
+}
+
+/**
+ * Each scan with its regions, VAT, bone and left-against-right lean figures (dexaFacts.ts) —
+ * the sheet used to carry the totals alone, so a question about an arm or the trunk had nothing
+ * to stand on (audit #44 item 83).
+ */
+function dexaBlock(scans: ScanRow[]): string {
+  return [
+    `DEXA scans (every scan on file, oldest first. ${SCAN_FACT_LEGEND}):`,
+    ...(scans.length ? scans.flatMap(s => scanFactLines(s, { gaps: true })) : ['none'])
+  ].join('\n')
 }
 
 /** Every vial mixed, from the journal — "when did I last reconstitute hCG?" lives here. */
@@ -258,20 +260,24 @@ function dailyLines(journal: JournalRow[], health: Array<Record<string, unknown>
 }
 
 /**
- * Wallet-card facts (blood type, …) — looked up, never trended. '' when none, or on a database
- * without the table yet; any other failure propagates rather than reading as "no facts on file"
- * (audit #42 item 31).
+ * Wallet-card facts (blood type, …) — looked up, never trended. None on a database without the
+ * table yet; any other failure propagates rather than reading as "no facts on file" (audit #42
+ * item 31). Read once: the line below prints them, and the retest clocks and the training phase
+ * are settings among them.
  */
-async function profileLine(db: D1Database): Promise<string> {
+async function profileRows(db: D1Database): Promise<Array<{ key: string, value: string }>> {
   try {
     const { results } = await db.prepare('SELECT key, value FROM profile').all<{ key: string, value: string }>()
-    const rows = results ?? []
-    return rows.length ? `Personal facts on file: ${rows.map(r => `${profileLabel(r.key)} ${r.value}`).join('; ')}.` : ''
+    return results ?? []
   }
   catch (err) {
-    if (isMissingTable(err)) return ''
+    if (isMissingTable(err)) return []
     throw err
   }
+}
+
+function profileLine(rows: Array<{ key: string, value: string }>): string {
+  return rows.length ? `Personal facts on file: ${rows.map(r => `${profileLabel(r.key)} ${r.value}`).join('; ')}.` : ''
 }
 
 const DAILY_WINDOW_DAYS = 35
@@ -286,21 +292,28 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
   // The planned cycles are read once and shared: five of the builders below want them, and each
   // used to read the table for itself (audit #44 item 51).
   const cycles = loadCycles(db)
-  const [journal, labs, dexa, vials, healthRes, workoutsRes, supplements, cyclesCtx, vaccines, profile, plannedDraws, phlebotomies, estimates, goals, accutane, protocolChange, pgx, datedEvents] = await Promise.all([
+  // Likewise the planned draws (the booked-draw block and the retest clocks) and the profile.
+  const plans = loadPlannedDraws(db)
+  const profileOnFile = profileRows(db)
+  const [journal, labs, scans, vials, healthRes, workoutsRes, supplements, cyclesCtx, vaccines, profile, plannedDraws, retests, phlebotomies, estimates, goals, accutane, protocolChange, pgx, datedEvents] = await Promise.all([
     journalRows(db),
     labBlock(db),
-    dexaLines(db),
+    dexaScans(db),
     vialLines(db),
-    db.prepare('SELECT date, recovery_score, strain, sleep_total_min FROM health_metrics ORDER BY date ASC').all(),
+    // active_kcal / basal_kcal: the watch's own expenditure, beside the maintenance estimate.
+    db.prepare('SELECT date, recovery_score, strain, sleep_total_min, active_kcal, basal_kcal FROM health_metrics ORDER BY date ASC').all(),
     // Full rows: parseWorkoutRow/mergeWorkouts need external_id and start_time for dedup.
     db.prepare('SELECT * FROM workouts ORDER BY date ASC').all(),
     supplementContext(db, today),
     cycleContext(db, today, cycles),
     // Whole immunization record, not just recent shots — "when was my last tetanus?" lives here.
     vaccineContext(db, today, 'all'),
-    profileLine(db),
+    profileOnFile,
     // The next booked draw and its questions — "when's my next draw?" and "what am I waiting on?".
-    plannedDrawContext(db, today),
+    plans.then(list => plannedDrawContext(db, today, list)),
+    // Which markers are due for another reading and whether a booked draw covers them (item 83):
+    // the MARKERS DUE list on /labs, by the same function.
+    profileOnFile.then(rows => retestContext(db, today, cycles, plans, rows.find(r => r.key === 'retest_untracked')?.value)),
     // Blood taken out on purpose (audit #43 item 59): the reason a hematocrit fell, and iron lost.
     phlebotomyContext(db, today, cycles),
     // Meal figures (library, hand entries, model estimates) for the meals in the day and week lines.
@@ -340,10 +353,21 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
   // digests show, so "am I gaining?" is answered from the trend, not from two scale readings.
   const weightNow = describeTrend(weightTrend(weighInsOf(journal), today))
 
+  // Maintenance and the phase's intake target, as /journal/trends works them out (item 83).
+  const energy = energyContext({
+    journal,
+    estimates,
+    health: health as unknown as AppleEnergyDay[],
+    scans: scans.map(scanMass),
+    profile: Object.fromEntries(profile.map(r => [r.key, r.value])),
+    today
+  })
+
   const sections = [
     `Today is ${today}.${underWay ? ' The day is still under way: its row in the daily detail (when it has one yet) and the last weekly aggregate, which ends today, hold totals so far.' : ''}`,
     weightNow ? `Weight now: ${weightNow} — the trend is the gap-aware EMA of the weigh-ins, the rate the 14-day slope; prefer these to single-day readings.` : '',
-    profile,
+    profileLine(profile),
+    energy,
     supplements,
     cyclesCtx,
     protocolChange,
@@ -353,9 +377,10 @@ export async function buildAskContext(db: D1Database, today: string, protocol: P
     vaccines,
     eventContext(today, datedEvents),
     plannedDraws,
+    retests,
     phlebotomies,
     labs,
-    `DEXA scans:\n${dexa.join('\n') || 'none'}`,
+    dexaBlock(scans),
     `Compound history (all-time, from the dose log):\n${compoundLines(journal).join('\n') || 'none'}`,
     `Reconstitutions (every vial mixed, from the journal; concentration is vial content over BAC water):\n${reconstitutionLines(journal).join('\n') || 'none logged'}`,
     vials.length ? `Vial inventory (/tools/inventory; "active" is open and being drawn from):\n${vials.join('\n')}` : '',

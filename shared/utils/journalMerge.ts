@@ -92,8 +92,13 @@ const noun = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /**
  * What the save should write, given the form's values, the state the form loaded (`base`) and
  * the row as it stands now (`current`, null when the day has no row yet — nothing to keep).
+ *
+ * `current` is the row as the form would load it now. For a vital the reader sees through
+ * another source — HRV is Whoop's overnight figure when there is one, the row's own otherwise —
+ * that is not what the row stores, so `own` carries the stored figure: a vital the form left
+ * alone is written back as `own` has it, never as the borrowed figure it was shown.
  */
-export function mergeDaySave(form: DayLogFields, base: DayLogFields, current: DayLogFields | null): MergedDaySave {
+export function mergeDaySave(form: DayLogFields, base: DayLogFields, current: DayLogFields | null, own: Partial<Record<DayVital, number | null>> = {}): MergedDaySave {
   if (!current) return { fields: form, kept: [] }
   const kept: string[] = []
   const fields = { ...form }
@@ -104,6 +109,7 @@ export function mergeDaySave(form: DayLogFields, base: DayLogFields, current: Da
       fields[f] = current[f]
       kept.push(f === 'weight_lbs' ? 'weight' : f === 'rhr' ? 'RHR' : f === 'hrv' ? 'HRV' : f === 'bp_systolic' ? 'BP' : 'BP')
     }
+    if (form[f] === base[f] && Object.hasOwn(own, f)) fields[f] = own[f] ?? null
   }
 
   const sodas = mergeList(base.sodas, form.sodas, current.sodas)

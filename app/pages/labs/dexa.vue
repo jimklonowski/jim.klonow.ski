@@ -412,6 +412,7 @@
 import type { TableColumn } from '@nuxt/ui'
 import { isFullAccessRole } from '#shared/utils/access'
 import { diffDays } from '#shared/utils/dates'
+import { ARM_TYPICAL_GAP_LBS, LEG_TYPICAL_GAP_LBS, symmetryCaption, symmetryPairs } from '#shared/utils/dexaSymmetry'
 import { DEXA_OTHER_METRICS, DEXA_TOTAL_METRICS, formatLbs, regionShortLabel } from '~/data/dexa'
 import { DEXA_NOISE as NOISE, deltaInfo, type Direction } from '~/utils/dexaDeltas'
 import type { DexaEntry, DexaRegion } from '~/composables/useDexaEntries'
@@ -645,36 +646,20 @@ const regionRows = computed(() => {
   }))
 })
 
-// Live Lean Rx's own guidance on the symmetry page: arms often differ by up to 0.5 lbs of lean
-// tissue and legs by up to 1.5 before it reads as an imbalance worth training around.
-const ARM_TYPICAL_GAP_LBS = 0.5
-const LEG_TYPICAL_GAP_LBS = 1.5
-
-const symmetryRows = computed(() => {
-  const s = latest.value?.symmetry
-  if (!s) return []
-  const row = (label: string, right: number | undefined, left: number | undefined, typical: number) => {
-    if (right == null || left == null) return null
-    const max = Math.max(right, left) || 1
-    const gap = Math.abs(right - left)
-    // The report expresses the gap against the smaller side.
-    const gapPct = Math.min(right, left) ? (gap / Math.min(right, left)) * 100 : 0
-    const within = gap <= typical
-    return {
-      label,
-      right: right.toFixed(1),
-      left: left.toFixed(1),
-      rightWidth: `${(right / max) * 100}%`,
-      leftWidth: `${(left / max) * 100}%`,
-      caption: `${within ? 'within typical' : 'above typical'} · Δ ${gap.toFixed(1)} lbs · ${gapPct.toFixed(1)}%`,
-      toneClass: within ? 'text-accent' : 'text-warn'
-    }
+// The gap and what counts as typical are read in shared/utils/dexaSymmetry.ts, the reading the
+// /ask fact sheet states too; the bars here share one scale per row.
+const symmetryRows = computed(() => symmetryPairs(latest.value?.symmetry).map((p) => {
+  const max = Math.max(p.right, p.left) || 1
+  return {
+    label: p.limb.toUpperCase(),
+    right: p.right.toFixed(1),
+    left: p.left.toFixed(1),
+    rightWidth: `${(p.right / max) * 100}%`,
+    leftWidth: `${(p.left / max) * 100}%`,
+    caption: symmetryCaption(p),
+    toneClass: p.within ? 'text-accent' : 'text-warn'
   }
-  return [
-    row('ARMS', s.right_arm_lean, s.left_arm_lean, ARM_TYPICAL_GAP_LBS),
-    row('LEGS', s.right_leg_lean, s.left_leg_lean, LEG_TYPICAL_GAP_LBS)
-  ].filter((r): r is NonNullable<typeof r> => r !== null)
-})
+}))
 
 // --- distribution & bone meters -------------------------------------------------------------
 interface MeterSpec {

@@ -29,6 +29,13 @@ test('a journal day fills in every optional field', () => {
   })
 })
 
+test('a dose with no site is saved with a blank one, whether it arrives absent, blank or null', () => {
+  const dose = { time: '08:30', compound: 'Isotretinoin', dose: 40, unit: 'mg' }
+  const sites = zJournalSave.parse({ ...day, peptides: [dose, { ...dose, site: '' }, { ...dose, site: null }, { ...dose, site: ' left_glute ' }] }).peptides.map(p => p.site)
+  assert.deepEqual(sites, ['', '', '', 'left_glute'])
+  assert.match(problem(zJournalSave, { ...day, peptides: [{ ...dose, site: 7 }] }), /peptides\.0\.site/)
+})
+
 test('a day save may carry the state the form loaded (base), with the same bounds as the day itself', () => {
   const out = zJournalSave.parse({ ...day, base: { weight_lbs: '', water: [{ time: '08:00', oz: 12 }], food: { lunch: 'gyros', junk: 'x' } } })
   assert.deepEqual(out.base, {

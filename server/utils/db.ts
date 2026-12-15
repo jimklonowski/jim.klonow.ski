@@ -145,7 +145,8 @@ export function parseProgressPhotoRow(row: Record<string, unknown>) {
  * are thin — a handful of spot samples, some days none — where Whoop measures every night
  * (Jim, 2026-12-08). The two are different statistics (Whoop's is RMSSD, Apple's SDNN), so a day
  * is one or the other, never a blend; the stored journal value is left as it is, and a save from
- * the day's form keeps it (the three-way merge sees the field as untouched).
+ * the day's form keeps it (server/utils/daySave.ts: the merge reads the row through this same
+ * expression, and writes an untouched HRV back as the row holds it).
  *
  * Select it `AS hrv` in a query that names its columns, or `AS preferred_hrv` beside a
  * `SELECT *` — parseJournalRow reads either.

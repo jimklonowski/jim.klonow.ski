@@ -402,13 +402,11 @@ import { BP_DIASTOLIC_STAGE1, BP_SYSTOLIC_BANDS, bpGoal, bpWeekAverage } from '#
 import { cycleEnd, isTentative } from '#shared/utils/cycles'
 import { LATE_CAFFEINE_HOUR, lateCaffeineMg } from '#shared/utils/drinks'
 import { MIN_GROUP, caffeinePoints, median, sleepByNight, sodiumPoints, splitAt, wholeDaySodium } from '#shared/utils/drivers'
+import { ENERGY_WINDOW_DAYS, appleExpenditure, dexaCalibration, energyBalance, pricePerLb, scanPeriodBalance } from '#shared/utils/energyBalance'
+import { balanceLines, leftOutText, phaseLines as phaseLinesOf, wholeDayIntake } from '#shared/utils/energyWords'
 import {
-  ENERGY_WINDOW_DAYS, KCAL_PER_LB_DEFAULT, MIN_COVERAGE, appleExpenditure, dexaCalibration, energyBalance, fmtStored,
-  pricePerLb, scanPeriodBalance, type DayIntake
-} from '#shared/utils/energyBalance'
-import {
-  PHASES, PHASE_KEY, PHASE_RATE_KEY, PHASE_RATE_MAX, PHASE_RATE_MIN, PHASE_SINCE_KEY, phaseHasRate, phaseIntent, phaseKcalLine,
-  phaseLabel, phaseOn, phaseRead, phaseTrendLine, type Phase
+  PHASES, PHASE_KEY, PHASE_RATE_KEY, PHASE_RATE_MAX, PHASE_RATE_MIN, PHASE_SINCE_KEY, phaseHasRate, phaseIntent, phaseLabel,
+  phaseOn, phaseRead, type Phase
 } from '#shared/utils/phase'
 import { dayNutrition, fmtKcal, hasFullFigures, isDayDone, isWholeDay, mealSourceCaption, mealSourceMix, nutritionWindow } from '#shared/utils/nutrition'
 import { RECOVERY_GREEN_MIN } from '#shared/utils/recovery'
@@ -632,13 +630,9 @@ const foodCaption = computed(() => `${mealSourceCaption(foodMix.value)} · days 
 // --- energy balance (audit #43 item 62) ---
 // Every whole day across the history (the windows reach back before the visible range), the
 // latest DEXA pair that prices a pound, and the balance over the 28 days ending today once its
-// dinner is in, else yesterday (nutritionWindow).
-const intakeDays = computed<DayIntake[]>(() =>
-  entries.value.flatMap((e) => {
-    const n = wholeDayNutrition(e)
-    return n ? [{ date: e.date, kcal: n.kcal }] : []
-  })
-)
+// dinner is in, else yesterday (nutritionWindow). The day rule is wholeDayNutrition's, in
+// shared/utils/energyWords.ts so the /ask fact sheet counts the same days.
+const intakeDays = computed(() => wholeDayIntake(entries.value, estimateIndex.value, today.value))
 const calibration = computed(() => dexaCalibration((dexaData.value ?? []).map(s => ({
   date: s.date, fat_lbs: s.total?.fat_mass_lbs, lean_lbs: s.total?.lean_mass_lbs
 }))))
@@ -673,55 +667,13 @@ const phaseStoredKcal = computed(() => {
 })
 
 const md = (d: string) => formatDate(d, 'monthDay')
-const signedLbs = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} lb`
 
-/** Why a span's days were left out — the fix differs: estimate the meals, or log through dinner. */
-function leftOut(from: string, to: string, days: number, counted: number): string {
-  let unfigured = 0
-  for (const e of entries.value) {
-    if (e.date < from || e.date > to || !isWholeDay(e)) continue
-    if (!hasFullFigures(dayNutrition(e, estimateIndex.value))) unfigured++
-  }
-  const short = Math.max(0, days - counted - unfigured)
-  const parts = [
-    unfigured ? `${unfigured} with a meal without figures` : '',
-    short ? `${short} not logged through dinner` : ''
-  ].filter(Boolean)
-  return parts.length ? ` (left out: ${parts.join(', ')})` : ''
-}
-
-/** The caption under the food tiles: the figure's working, the watch's figure, the scan period. */
-const energyLines = computed(() => {
-  const b = balance.value
-  if (!b.loggedDays) return []
-  const span = `${md(b.from)} – ${md(b.to)}`
-  const lines: string[] = []
-  if (b.status === 'few-days') {
-    lines.push(`Maintenance needs ${Math.round(MIN_COVERAGE * 100)} % of days logged through dinner with every meal figured: ${b.loggedDays} of ${b.windowDays} in ${span}${leftOut(b.from, b.to, b.windowDays, b.loggedDays)}.`)
-  }
-  else if (b.status === 'no-weight') {
-    lines.push(`Maintenance needs a weigh-in within a week before ${md(shiftDays(b.from, -1))} and before ${md(b.to)}.`)
-  }
-  else {
-    const c = calibration.value
-    const price = b.source === 'dexa'
-      ? `priced by DEXA ${md(c!.from)} → ${md(c!.to)}`
-      : b.directionMismatch
-        ? `the ${fmtKcal(KCAL_PER_LB_DEFAULT)} default — the scans moved the other way`
-        : `the ${fmtKcal(KCAL_PER_LB_DEFAULT)} default — no DEXA pair to price it`
-    lines.push(`Maintenance ≈ ${fmtKcal(b.maintenanceKcal!)} kcal/day, ${span}: intake ${fmtKcal(b.intakeKcal!)} on ${b.loggedDays} of ${b.windowDays} days, trend ${signedLbs(b.weightDelta!)} × ${fmtKcal(b.kcalPerLb)} kcal/lb (${price}) = ${fmtStored(b.storedKcalPerDay!)}.`)
-  }
-  if (appleNow.value) lines.push(`Apple active + resting energy, same days: ${fmtKcal(appleNow.value.kcal)} kcal/day (${appleNow.value.days} days with both).`)
-  const p = scanPeriod.value
-  if (p) {
-    const c = p.calibration
-    const head = `Between scans ${md(c.from)} → ${md(c.to)}: fat ${signedLbs(c.fatDelta)}, lean ${signedLbs(c.leanDelta)} = ${fmtStored(p.storedKcalPerDay)}`
-    lines.push(p.maintenanceKcal != null
-      ? `${head}; maintenance ≈ ${fmtKcal(p.maintenanceKcal)} (intake ${fmtKcal(p.intakeKcal!)} on ${p.loggedDays} of ${c.days} days).`
-      : `${head}; intake counted on ${p.loggedDays} of ${c.days} days${leftOut(shiftDays(c.from, 1), c.to, c.days, p.loggedDays)} — too few to read a maintenance.`)
-  }
-  return lines
-})
+/** The caption under the food tiles: the figure's working, the watch's figure, the scan period —
+ * the sentences the /ask fact sheet carries too (shared/utils/energyWords.ts balanceLines). */
+const energyLines = computed(() => balanceLines(
+  { balance: balance.value, calibration: calibration.value, apple: appleNow.value, scanPeriod: scanPeriod.value },
+  { day: md, leftOut: (from, to, days, counted) => leftOutText(entries.value, estimateIndex.value, from, to, days, counted) }
+))
 
 // The tile's three lines, per day: the balance over the 28 days ending that day, the logged
 // intake over the same days, and the watch's figure — each only where it can be read.
@@ -750,16 +702,7 @@ const phaseHead = computed(() => {
 })
 const phaseLines = computed(() => {
   const read = phaseNow.value
-  if (!read) return { trend: '', kcal: '' }
-  const b = balance.value
-  const c = calibration.value
-  return {
-    trend: phaseTrendLine(read),
-    kcal: phaseKcalLine(read, b.maintenanceKcal, {
-      price: read.source === 'dexa' && c ? `priced by DEXA ${md(c.from)} → ${md(c.to)}` : 'the default price',
-      window: `${md(b.from)} – ${md(b.to)}`
-    })
-  }
+  return read ? phaseLinesOf(read, balance.value, calibration.value, md) : { trend: '', kcal: '' }
 })
 
 // The owner's panel: the phase, how fast, and the day it began. Clearing the phase clears all

@@ -15,54 +15,8 @@ const DAILY_WINDOW_DAYS = 7
 // Training window before a first scan, when there is no previous scan to count from.
 const BASELINE_TRAINING_DAYS = 90
 
-interface ScanRow {
-  date: string
-  weight_lbs: number
-  total: string
-  regions: string
-  vat: string | null
-  ag_ratio: number | null
-  bone_density: string | null
-  symmetry: string | null
-}
-
-interface Region {
-  fat_pct?: number
-  fat_lbs?: number
-  lean_lbs?: number
-}
-
+// A scan's fact lines are server/utils/dexaFacts.ts scanFactLines, shared with the /ask sheet.
 const num = (v: unknown, decimals = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(decimals) : '—')
-
-function describeScan(row: ScanRow, isNew: boolean): string[] {
-  const total = JSON.parse(row.total || '{}') as Record<string, number>
-  const regions = JSON.parse(row.regions || '{}') as Record<string, Region | undefined>
-  const vat = row.vat ? JSON.parse(row.vat) as Record<string, number> : null
-  const bone = row.bone_density ? JSON.parse(row.bone_density) as Record<string, number> : null
-  const symmetry = row.symmetry ? JSON.parse(row.symmetry) as Record<string, number> : null
-
-  const region = (key: string) => {
-    const r = regions[key]
-    if (!r) return null
-    const lean = r.lean_lbs != null ? ` / ${num(r.lean_lbs)} lean` : ''
-    return `${key} ${num(r.fat_pct)}% / ${num(r.fat_lbs)} fat${lean}`
-  }
-
-  const lines = [
-    `${isNew ? 'NEW ' : ''}${row.date}: scale weight ${num(row.weight_lbs)} · DEXA total ${num(total.total_mass_lbs)} · fat ${num(total.fat_mass_lbs)} (${num(total.body_fat_pct)}%) · lean ${num(total.lean_mass_lbs)} · BMC ${num(total.bmc_lbs)} · fat-free ${num(total.fat_free_lbs)}`,
-    `  regions (fat% / fat lbs / lean lbs): ${['arms', 'legs', 'trunk', 'android', 'gynoid'].map(region).filter(Boolean).join('; ')}`
-  ]
-  const extras = [
-    vat ? `VAT ${num(vat.volume_in3, 2)} in³ (${num(vat.fat_mass_lbs, 2)} lbs)` : null,
-    row.ag_ratio != null ? `A/G ${num(row.ag_ratio, 2)}` : null,
-    bone ? `total-body BMD ${num(bone.total_bmd, 3)} g/cm² (T ${num(bone.t_score)}, Z ${num(bone.z_score)})` : null
-  ].filter(Boolean)
-  if (extras.length) lines.push(`  ${extras.join(' · ')}`)
-  if (symmetry) {
-    lines.push(`  lean symmetry (lbs): arms R ${num(symmetry.right_arm_lean)} / L ${num(symmetry.left_arm_lean)}; legs R ${num(symmetry.right_leg_lean)} / L ${num(symmetry.left_leg_lean)}`)
-  }
-  return lines
-}
 
 /** What the scale and the Withings readings averaged in the week up to a scan — null when neither has data. */
 async function dailyContext(db: D1Database, date: string): Promise<string | null> {
@@ -101,7 +55,7 @@ export default defineEventHandler(async (event) => {
 
   const db = getDb(event)
   const { results } = await db.prepare(
-    `SELECT date, weight_lbs, total, regions, vat, ag_ratio, bone_density, symmetry FROM dexa_entries WHERE date <= ?1 ORDER BY date DESC LIMIT ${MAX_SCANS}`
+    `SELECT ${SCAN_COLUMNS} FROM dexa_entries WHERE date <= ?1 ORDER BY date DESC LIMIT ${MAX_SCANS}`
   ).bind(date).all<ScanRow>()
 
   const scans = (results ?? []).reverse()
@@ -130,7 +84,7 @@ export default defineEventHandler(async (event) => {
   ])
   const scanBlock: string[] = []
   scans.forEach((row, i) => {
-    scanBlock.push(...describeScan(row, row.date === date))
+    scanBlock.push(...scanFactLines(row, { isNew: row.date === date }))
     const daily = dailies[i]
     if (daily) scanBlock.push(daily)
   })

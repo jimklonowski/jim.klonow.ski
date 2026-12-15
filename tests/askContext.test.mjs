@@ -10,6 +10,7 @@ import { d1Of, freshDb, insert } from './_fixtures/d1.mjs'
 import { installAutoImports } from './_fixtures/nitro.mjs'
 import { PROTOCOL, TODAY, seedFortnight } from './_fixtures/fortnight.mjs'
 import { shiftDays } from '../shared/utils/dates.ts'
+import { mealKey } from '../shared/utils/mealKey.ts'
 
 await installAutoImports()
 const { buildAskContext } = await import('../server/utils/askContext.ts')
@@ -29,7 +30,7 @@ const section = (sheet, heading) => {
 
 test('the sheet opens with the date and holds every block, in a fixed order', async () => {
   const sheet = await buildAskContext(seeded().d1, TODAY, PROTOCOL)
-  const order = ['Today is 2026-11-16.', 'Weight now:', 'Personal facts on file:', 'Lab draws', 'DEXA scans:', 'Compound history', 'Reconstitutions', 'Vial inventory', 'Meal figures:', 'Weekly aggregates, last 20 weeks:', 'Daily detail, last 35 days:', 'Recent workouts']
+  const order = ['Today is 2026-11-16.', 'Weight now:', 'Personal facts on file:', 'Energy balance', 'Retest clocks', 'Lab draws', 'DEXA scans', 'Compound history', 'Reconstitutions', 'Vial inventory', 'Meal figures:', 'Weekly aggregates, last 20 weeks:', 'Daily detail, last 35 days:', 'Recent workouts']
   const at = order.map(heading => sectionsOf(sheet).findIndex(s => s.startsWith(heading)))
   assert.ok(at.every(i => i >= 0), `missing: ${order.filter((_, i) => at[i] < 0).join(', ')}`)
   assert.deepEqual(at, [...at].sort((a, b) => a - b), 'the model is told where things are; they stay there')
@@ -47,7 +48,61 @@ test('every draw and every scan is there with its raw values', async () => {
   assert.equal(labs.find(l => l.startsWith('2026-11-12')), '2026-11-12 (fasting): hematocrit 49.5, estradiol 31')
   assert.ok(labs.some(l => l.startsWith('2024-03-02')), 'a draw from years back is still a draw on file')
   assert.ok(labs.findIndex(l => l.startsWith('2024-03-02')) < labs.findIndex(l => l.startsWith('2026-11-12')), 'oldest first')
-  assert.deepEqual(section(sheet, 'DEXA scans:'), ['DEXA scans:', '2026-09-20: weight 188.2 lbs, fat_pct 17.6, lean_lbs 150.1, VAT mass_lbs 0.9, A/G ratio 0.98'])
+  // The whole scan, not its totals alone (audit #44 item 83): regions, VAT, bone, and each
+  // pair of limbs with the gap the DEXA page shows under its bars.
+  const dexa = section(sheet, 'DEXA scans')
+  assert.match(dexa[0], /^DEXA scans \(every scan on file, oldest first\. Masses in lbs\. A region reads fat % \/ fat lbs \/ lean lbs/)
+  assert.deepEqual(dexa.slice(1), [
+    '2026-09-20: scale weight 188.2 · DEXA total 187.9 · fat 33.1 (17.6%) · lean 147.6 · BMC 7.2 · fat-free 154.8',
+    '  regions (fat% / fat lbs / lean lbs): arms 14.1% / 3.2 fat / 18.6 lean; legs 16.3% / 10.4 fat / 50.4 lean; trunk 19.2% / 17.5 fat / 70.1 lean; android 21.0% / 2.6 fat; gynoid 18.4% / 5.1 fat',
+    '  VAT 24.50 in³ (0.90 lbs) · A/G 0.98 · total-body BMD 1.312 g/cm² (T 1.4, Z 1.1)',
+    '  lean symmetry (lbs): arms R 9.6 / L 9.0; legs R 25.0 / L 25.4 — arms right +0.6 lbs (6.7%), above the typical ≤ 0.5 lbs; legs left +0.4 lbs (1.6%), within the typical ≤ 1.5 lbs'
+  ])
+})
+
+test('the retest clocks are the MARKERS DUE list, with the later ones by date', async () => {
+  const { db, d1 } = seeded()
+  // PSA a year ago to the day before yesterday: overdue. Ferritin low two weeks back: the short clock.
+  insert(db, 'labs_entries', { date: '2025-11-14', fasting: 0, markers: { psa: 0.8 }, readings: {} })
+  insert(db, 'labs_entries', { date: '2026-11-02', fasting: 0, markers: { ferritin: 30 }, readings: {} })
+  insert(db, 'planned_draws', { date: '2026-12-10', created_at: '2026-11-01T00:00:00Z' })
+  insert(db, 'profile', { key: 'retest_untracked', value: 'igf1', updated_at: '2026-11-01T00:00:00Z' })
+  const lines = section(await buildAskContext(d1, TODAY, PROTOCOL), 'Retest clocks')
+  assert.match(lines[0], /listed as due from 30 days before its date\. A draw booked no later than 14 days after that date is taken to cover it/)
+  assert.deepEqual(lines.slice(1), [
+    'Due within 30 days or overdue:',
+    // No plan inside two weeks of its date: the December draw is too late for it.
+    '- PSA (psa): due 2026-11-14, overdue by 2 days — last 0.8 ng/mL on 2025-11-14, 365-day cadence; no booked draw covers it',
+    '- Ferritin (ferritin): due 2026-12-14, in 28 days — last 30 ng/mL on 2026-11-02, 42-day cadence while under 38; covered by the draw booked for 2026-12-10',
+    'Later:',
+    '- Estradiol (estradiol): due 2027-02-10, in 86 days — last 31 pg/mL on 2026-11-12, 90-day cadence',
+    '- Hematocrit (hematocrit): due 2027-02-10, in 86 days — last 49.5 % on 2026-11-12, 90-day cadence',
+    'Not tracked, by the owner\'s choice (no clock, never listed as due): IGF-1.'
+  ])
+})
+
+test('maintenance is the page\'s figure with its working, and the phase reads against it', async () => {
+  const { db, d1 } = seeded()
+  // Twenty-eight whole days at 2,400 kcal with the scale flat, ending yesterday.
+  insert(db, 'meal_estimates', { key: mealKey('zzq steady plate'), text: 'zzq steady plate', source: 'manual', kcal: 2400, protein_g: 150, carbs_g: 240, fat_g: 90, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' })
+  for (let n = 1; n <= 29; n++) {
+    const date = shiftDays(TODAY, -n)
+    db.prepare('DELETE FROM journal_entries WHERE date = ?').run(date)
+    insert(db, 'journal_entries', { date, weight_lbs: 187, food: { dinner: 'zzq steady plate' } })
+    db.prepare('DELETE FROM health_metrics WHERE date = ?').run(date)
+    insert(db, 'health_metrics', { date, active_kcal: 600, basal_kcal: 1900 })
+  }
+  for (const [key, value] of [['phase', 'cut'], ['target_rate_lb_wk', '0.5'], ['phase_since', '2026-11-02']]) {
+    insert(db, 'profile', { key, value, updated_at: '2026-11-02T00:00:00Z' })
+  }
+  const lines = section(await buildAskContext(d1, TODAY, PROTOCOL), 'Energy balance')
+  assert.match(lines[0], /^Energy balance \(the working under the food tiles on \/journal\/trends\./)
+  assert.match(lines[0], /not measured expenditure/)
+  assert.deepEqual(lines.slice(1), [
+    'Maintenance ≈ 2,400 kcal/day, 2026-10-19 – 2026-11-15: intake 2,400 on 28 of 28 days, trend 0.0 lb × 3,500 kcal/lb (the 3,500 default — no DEXA pair to price it) = 0 kcal/day stored.',
+    'Apple active + resting energy, same days: 2,500 kcal/day (28 days with both).',
+    'Training phase on file: cut · target −0.5 lb/wk, since 2026-11-02 (14 days). Trend 0.0 lb/wk over 14 d — 0.5 lb/wk slower than the target; since the phase began 0.0 lb in 14 d (0.0 lb/wk). The target\'s intake ≈ 2,150 kcal/day: maintenance 2,400 − 250 (0.5 lb/wk × 3,500 kcal/lb ÷ 7, the default price). Logged over 2026-10-19 – 2026-11-15: 2,400 — +250/day.'
+  ])
 })
 
 test('the dose log in aggregate, the vials mixed, and the inventory as it stands', async () => {
@@ -146,14 +201,14 @@ test('while today is under way, its row and the week that ends on it say so', as
 test('an empty database is a sheet that says "none", block by block', async () => {
   const sheet = await buildAskContext(d1Of(freshDb()), TODAY, { rules: [], standing: [], asNeeded: [] })
   assert.ok(sheet.startsWith('Today is 2026-11-16.'))
-  assert.deepEqual(section(sheet, 'DEXA scans:'), ['DEXA scans:', 'none'])
+  assert.equal(section(sheet, 'DEXA scans').at(-1), 'none')
   assert.equal(section(sheet, 'Lab draws').at(-1), 'none')
   assert.equal(section(sheet, 'Compound history').at(-1), 'none')
   assert.equal(section(sheet, 'Reconstitutions').at(-1), 'none logged')
   assert.equal(section(sheet, 'Weekly aggregates').at(-1), 'none')
   assert.equal(section(sheet, 'Daily detail').at(-1), 'none')
   assert.equal(section(sheet, 'Recent workouts').at(-1), 'none')
-  for (const absent of ['Weight now:', 'Personal facts on file:', 'Vial inventory', 'Sustained trends']) {
+  for (const absent of ['Weight now:', 'Personal facts on file:', 'Energy balance', 'Retest clocks', 'Vial inventory', 'Sustained trends']) {
     assert.equal(sectionsOf(sheet).some(s => s.startsWith(absent)), false, `no "${absent}" block when there is nothing to put in it`)
   }
 })

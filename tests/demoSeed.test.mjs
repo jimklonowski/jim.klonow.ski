@@ -11,6 +11,7 @@ import { DEMO_SCRATCH_TABLES, materializeSeedRows, materializeSeedValue, zoneOff
 import { shiftDays, weekdayOf } from '../shared/utils/dates.ts'
 import { protocolFromRows } from '../shared/utils/protocolStore.ts'
 import { tallySchedule } from '../shared/utils/protocolRules.ts'
+import { zJournalSave } from '../shared/utils/schemas.ts'
 
 const chicagoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' })
 
@@ -229,4 +230,23 @@ test('a sandbox behind the seed is left exactly as it was: nothing is deleted, s
   )
   await assert.rejects(() => resetDemo(env), /no column notes/)
   assert.deepEqual(log, [])
+})
+
+test('every seeded day can be saved from the day form as it loads', () => {
+  // The form sends a day back as it loaded it. The seed's capsules once carried `site: null`,
+  // which the save refused — so a visitor could not save any day of the demo's course.
+  const seed = JSON.parse(readFileSync(new URL('../scripts/demo/demo-seed.json', import.meta.url), 'utf8'))
+  const { cols, rows } = seed.tables.journal_entries
+  const refused = []
+  for (const row of rows) {
+    const stored = Object.fromEntries(cols.map((c, i) => [c, row[i]]))
+    // As the row reader hands it to the form (server/utils/db.ts parseJournalRow): blank notes are ''.
+    const day = { ...stored, date: '2026-01-01', notes: stored.notes ?? '' }
+    const parsed = zJournalSave.safeParse(day)
+    if (!parsed.success) refused.push(`${row[0]}: ${parsed.error.issues[0].path.join('.')} ${parsed.error.issues[0].message}`)
+  }
+  assert.ok(rows.length > 300, 'the seed carries its year of days')
+  assert.deepEqual(refused.slice(0, 5), [])
+  const sites = rows.flatMap(row => row[cols.indexOf('peptides')].map(p => p.site))
+  assert.ok(sites.length > 0 && sites.every(s => typeof s === 'string'), 'a dose\'s site is text, blank for a capsule')
 })
