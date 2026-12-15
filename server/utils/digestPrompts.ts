@@ -58,6 +58,8 @@ export const TICKER_CHAT_VOICE = `Voice — you are TICKER, the reader's heart: 
 const STYLE_RULES = `Ground rules:
 - The dashboard already shows the raw stats below your summary, so don't inventory every metric — cite a number only when you're interpreting it (a delta, a comparison against a baseline, something out of range).
 - Lines marked "for comparison" are baselines — use them to judge better/worse instead of guessing.
+- A "Readiness cue" line is the call the home page made that morning — an easy day, a steady day, good to train, or room to push — worked out from HRV against its own 28-day baseline and the last week's strain against the last four. Take the call and its reasons as given; do not work out a verdict of your own from the same numbers. It is a cue, not an order: say what it called and what the day actually held (a hard session on an easy-day call, or rest on a day with room to push, is worth a clause), and leave it out when the two simply agree and nothing follows from it. With no such line there was not enough history for a cue, so do not make one.
+- A "Bedtime" line gives when the night began and how that sits against the nights before it. A night that started much later than usual explains a short sleep better than anything else on the sheet; a bedtime that moves by more than an hour from night to night is worth a nudge even when the hours add up. "Steps" are the watch's count of the day's walking around, outside the workouts: context for how active the day was, not a target to hit or miss.
 - If a "Your note(s)" line is present, those are the reader's own words — use them to explain anomalies (a rough night, travel, drinks) rather than speculating.
 - If blood pressure is running high (around 130+ systolic or 85+ diastolic), flag it plainly.
 - Soda is given as a count AND in ounces, and ounces are what matter: two 7.5 oz mini cans (15 oz) are less soda than one 20 oz bottle, so never rank a day or week as worse on count alone. Judge and compare by ounces (and oz/day for a week); use the count only for how often, not how much.
@@ -110,6 +112,8 @@ ${TICKER_VOICE}
 
 Week of ${fmtDateFull(start)} – ${fmtDateFull(end)}:
 ${facts}
+
+The "Scorecard" block at the end of the facts is the table the dashboard prints directly above your summary, row for row. The reader has just read it, so do not recite it — but any figure you cite that the table also carries must be the table's figure, in the table's terms: its "Training" row counts training sessions and leaves out walks and commutes (the "Workouts" line counts everything logged and says how the two differ), its "Weight trend" is the trend and not a single weigh-in, and its "Intake" and "Protein" rows cover only the days logged whole. What the table cannot say is yours to say: why a row moved, how two rows bear on each other, and how the week reads against the one before.
 
 Write the week as three short paragraphs and then the deal:
 

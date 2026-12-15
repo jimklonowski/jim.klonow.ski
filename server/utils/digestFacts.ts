@@ -1,7 +1,7 @@
 import type { ProtocolRule } from '#shared/utils/protocolRules'
 import type { ProtocolData } from '#shared/utils/protocolStore'
 import { fmtDay, scheduleContext } from '#shared/utils/protocolProse'
-import { diffDays, roundTo, shiftDays } from '#shared/utils/dates'
+import { diffDays, eachDay, roundTo, shiftDays } from '#shared/utils/dates'
 import { mean } from '#shared/utils/stats'
 import { computeTrends, formatTrendLines, type TrendFinding } from '#shared/utils/trends'
 import { fmtSodaOz, sodaTotals, type SodaTotals } from '#shared/utils/soda'
@@ -12,6 +12,11 @@ import type { LeanScan } from '#shared/utils/proteinTarget'
 import { bpGoal, bpLabel, bpWeekAverage, type BpReading, type BpWeek } from '#shared/utils/bloodPressure'
 import { TREND_LOOKBACK_DAYS, describeTrend, weighInsOf, weightTrend } from '#shared/utils/weightTrend'
 import { MEAL_SLOTS, MEAL_SLOT_LABELS, dayNutrition, hasFullFigures, isWholeDay, mealHistory, type EstimateIndex } from '#shared/utils/nutrition'
+import { CHRONIC_DAYS, readiness } from '#shared/utils/readiness'
+import { SCORECARD_FACT_HEAD, bedtimeDayFact, readinessDayFact, readinessWeekFact, scorecardFactLines } from '#shared/utils/digestCues'
+import { weeklyScorecard } from '#shared/utils/weeklyScorecard'
+import { isTrainingType } from '#shared/utils/trainingSplit'
+import { phaseIntent } from '#shared/utils/phase'
 import type { HealthMetricsEntry, JournalRow, SodaEntry, WorkoutEntry } from '#shared/types/journal'
 
 // The digest's fact sheet: reads a period's vitals / sleep / recovery / doses / workouts from D1
@@ -48,7 +53,7 @@ function doseDatesOf(entries: JournalRow[]): Map<string, Set<string>> {
 // The columns the digest reads (see the SELECTs below).
 type HealthRow = Pick<HealthMetricsEntry,
   'date' | 'recovery_score' | 'strain' | 'sleep_total_min' | 'sleep_performance_pct'
-  | 'sleep_deep_min' | 'sleep_rem_min' | 'body_fat_pct' | 'lean_body_mass_lbs'>
+  | 'sleep_deep_min' | 'sleep_rem_min' | 'body_fat_pct' | 'lean_body_mass_lbs' | 'steps' | 'sleep_start'>
 type WorkoutRow = Pick<WorkoutEntry, 'date' | 'workout_type' | 'duration_min' | 'calories' | 'avg_hr'> & { strain?: number | null }
 
 const JOURNAL_COLS = `date, weight_lbs, bp_systolic, bp_diastolic, rhr, ${PREFERRED_HRV_SQL} AS hrv, peptides, sodas, water, food, notes`
@@ -103,7 +108,7 @@ async function journalInRange(db: D1Database, start: string, end: string): Promi
 
 async function healthInRange(db: D1Database, start: string, end: string): Promise<HealthRow[]> {
   const { results } = await db.prepare(
-    'SELECT date, recovery_score, strain, sleep_total_min, sleep_performance_pct, sleep_deep_min, sleep_rem_min, body_fat_pct, lean_body_mass_lbs FROM health_metrics WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC'
+    'SELECT date, recovery_score, strain, sleep_total_min, sleep_performance_pct, sleep_deep_min, sleep_rem_min, body_fat_pct, lean_body_mass_lbs, steps, sleep_start FROM health_metrics WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC'
   ).bind(start, end).all()
   return (results ?? []).map(r => ({
     date: r.date as string,
@@ -114,9 +119,25 @@ async function healthInRange(db: D1Database, start: string, end: string): Promis
     sleep_deep_min: (r.sleep_deep_min as number | null) ?? null,
     sleep_rem_min: (r.sleep_rem_min as number | null) ?? null,
     body_fat_pct: (r.body_fat_pct as number | null) ?? null,
-    lean_body_mass_lbs: (r.lean_body_mass_lbs as number | null) ?? null
+    lean_body_mass_lbs: (r.lean_body_mass_lbs as number | null) ?? null,
+    steps: (r.steps as number | null) ?? null,
+    sleep_start: (r.sleep_start as string | null) ?? null
   }))
 }
+
+/**
+ * Every weigh-in on or before `end`, oldest first. The trend is a running average with a long
+ * memory, and the pages run it over the whole history: over six weeks only, the digest's trend
+ * could sit a tenth of a pound off the tile and the scorecard it is printed beside.
+ */
+async function weighInsThrough(db: D1Database, end: string): Promise<Array<{ date: string, weight_lbs: number }>> {
+  const { results } = await db.prepare(
+    'SELECT date, weight_lbs FROM journal_entries WHERE weight_lbs IS NOT NULL AND date <= ?1 ORDER BY date ASC'
+  ).bind(end).all<{ date: string, weight_lbs: number }>()
+  return results ?? []
+}
+
+const fmtSteps = (n: number) => Math.round(n).toLocaleString('en-US')
 
 async function workoutsInRange(db: D1Database, start: string, end: string): Promise<WorkoutRow[]> {
   const { results } = await db.prepare(
@@ -235,9 +256,16 @@ function tallyDoses(entries: JournalRow[]) {
  * The water goal and protein target in force on `asOf` (shared/utils/intakeTargets.ts): the
  * profile's settings, and the DEXA scans the lean-based protein rule reads. A database without
  * either table yet reads as nothing set; any other failure propagates rather than passing the
- * tracker's default off as the owner's goal.
+ * tracker's default off as the owner's goal. `profile` and `scans` (every scan, as the pages
+ * hold them) ride along for the weekly scorecard, which also reads the training phase and prices
+ * a pound from the scans.
  */
-async function intakeTargetsOn(db: D1Database, asOf: string): Promise<IntakeTargets> {
+interface IntakeContext {
+  targets: IntakeTargets
+  profile: Record<string, string>
+  scans: Array<{ date: string, total: LeanScan['total'] & { fat_mass_lbs?: number | null } }>
+}
+async function intakeTargetsOn(db: D1Database, asOf: string): Promise<IntakeContext> {
   const optional = async <T>(read: () => Promise<T[]>): Promise<T[]> => {
     try {
       return await read()
@@ -248,14 +276,13 @@ async function intakeTargetsOn(db: D1Database, asOf: string): Promise<IntakeTarg
     }
   }
   const [facts, scans] = await Promise.all([
-    optional(async () => (await db.prepare('SELECT key, value FROM profile WHERE key IN (\'water_goal_oz\', \'protein_target_g\', \'protein_per_lb_lean\')').all<{ key: string, value: string }>()).results ?? []),
-    optional(async () => (await db.prepare('SELECT date, total FROM dexa_entries WHERE date <= ?1 ORDER BY date ASC').bind(asOf).all<{ date: string, total: string | null }>()).results ?? [])
+    optional(async () => (await db.prepare('SELECT key, value FROM profile WHERE key IN (\'water_goal_oz\', \'protein_target_g\', \'protein_per_lb_lean\', \'phase\', \'target_rate_lb_wk\', \'phase_since\')').all<{ key: string, value: string }>()).results ?? []),
+    // Every scan: the protein rule takes the latest on or before `asOf` itself (proteinTargetFor).
+    optional(async () => (await db.prepare('SELECT date, total FROM dexa_entries ORDER BY date ASC').all<{ date: string, total: string | null }>()).results ?? [])
   ])
-  return intakeTargetsFor(
-    Object.fromEntries(facts.map(r => [r.key, r.value])),
-    scans.map(s => ({ date: s.date, total: JSON.parse(s.total || '{}') as LeanScan['total'] })),
-    asOf
-  )
+  const profile = Object.fromEntries(facts.map(r => [r.key, r.value]))
+  const parsed = scans.map(s => ({ date: s.date, total: JSON.parse(s.total || '{}') as IntakeContext['scans'][number]['total'] }))
+  return { targets: intakeTargetsFor(profile, parsed, asOf), profile, scans: parsed }
 }
 
 /**
@@ -299,25 +326,36 @@ export interface DigestFacts {
 export async function dailyDigestFacts(db: D1Database, date: string, rules: ProtocolRule[], today: string, clock?: string | null): Promise<DigestFacts> {
   const openAt = clock && date >= today ? clock : null
   const soFar = openAt ? ' so far' : ''
-  const [journal, health, workouts, prev, baseJournal, baseHealth, labDates, estimates, trendJournal, targets] = await Promise.all([
+  const [journal, health, workouts, prev, baseJournal, monthHealth, labDates, estimates, trendJournal, { targets }, weighIns] = await Promise.all([
     journalInRange(db, date, date),
     healthInRange(db, date, date),
     workoutsInRange(db, date, date),
     priorWeighIn(db, date),
     journalInRange(db, shiftDays(date, -7), shiftDays(date, -1)),
-    healthInRange(db, shiftDays(date, -7), shiftDays(date, -1)),
+    // The four weeks before the day: the readiness cue's strain windows; the last seven of them
+    // are the comparison baseline.
+    healthInRange(db, shiftDays(date, -CHRONIC_DAYS), shiftDays(date, -1)),
     labDatesInRange(db, date, date),
     loadEstimateIndex(db),
-    // Six weeks of weigh-ins: enough for the trend to settle and its 14-day rate window to fill.
+    // Six weeks of mornings: the HRV baseline the readiness cue reads.
     journalInRange(db, shiftDays(date, -TREND_LOOKBACK_DAYS), date),
     // The "Water goal" and "Protein target" lines the prompt's ground rules read (audit #44 item 33).
-    intakeTargetsOn(db, date)
+    intakeTargetsOn(db, date),
+    weighInsThrough(db, date)
   ])
   const entry = journal[0] ?? null
   const h = health[0] ?? null
+  const baseHealth = monthHealth.filter(x => x.date >= shiftDays(date, -7))
 
   const lines: string[] = []
-  const wt = weightTrend(weighInsOf(trendJournal), date)
+  // Lines worked out from the history, or that the watch files by itself every day (audit #44
+  // item 82): they inform a recap, they never make an empty day worth one — see hasData.
+  let derived = 0
+  const context = (line: string) => {
+    lines.push(line)
+    derived++
+  }
+  const wt = weightTrend(weighInsOf(weighIns), date)
   if (entry?.weight_lbs != null) {
     const delta = prev?.weight_lbs != null ? `${entry.weight_lbs - prev.weight_lbs >= 0 ? '+' : ''}${roundTo(entry.weight_lbs - prev.weight_lbs)} vs ${fmtDay(prev.date)}` : ''
     lines.push(`Weight: ${entry.weight_lbs} lbs (${[describeTrend(wt), delta].filter(Boolean).join('; ')})`)
@@ -338,7 +376,13 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
       h.sleep_rem_min != null ? `${fmtDuration(h.sleep_rem_min)} REM` : null
     ].filter(Boolean)
     lines.push(`Sleep: ${fmtDuration(h.sleep_total_min)}${h.sleep_performance_pct != null ? ` (${h.sleep_performance_pct}% performance)` : ''}${stages.length ? ` — ${stages.join(', ')}` : ''}`)
+    // When that night began, against the nights before it: a late one explains a short one.
+    const bedtime = bedtimeDayFact(h.sleep_start, baseHealth.filter(x => (x.sleep_total_min ?? 0) > 0).map(x => x.sleep_start))
+    if (bedtime) context(bedtime)
   }
+  // The cue the home page showed for the day: an easy day, a steady one, or good to train.
+  const cue = readiness(trendJournal, [...monthHealth, ...health], date)
+  if (cue) context(readinessDayFact(cue))
 
   const doses = (entry?.peptides ?? []).map(p => `${p.compound} ${p.dose}${p.unit}`)
   if (doses.length) lines.push(`Doses logged: ${doses.join(', ')}`)
@@ -347,6 +391,7 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   if (workouts.length) {
     lines.push(`Workouts${soFar}: ${workouts.map(w => `${w.workout_type ?? 'Workout'}${w.duration_min != null ? ` ${w.duration_min}min` : ''}${w.calories != null ? ` ${w.calories}kcal` : ''}${w.strain != null ? ` strain ${w.strain}` : ''}`).join('; ')}`)
   }
+  if (h?.steps != null && h.steps > 0) context(`Steps${soFar}: ${fmtSteps(h.steps)}`)
 
   const sodas = sodaSummary(journal)
   if (sodas.count) lines.push(`Sodas${soFar}: ${sodaLine(sodas)}`)
@@ -414,7 +459,7 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   // Baseline is context, not data — decide whether the day is worth summarizing first.
   // The gaps endpoint (server/api/journal/digest/gaps.get.ts) mirrors these signals in SQL so
   // "fill gaps" never offers a day this line would skip — change one, change both.
-  const hasData = lines.length > 1 || doses.length > 0 || workouts.length > 0
+  const hasData = lines.length - derived > 1 || doses.length > 0 || workouts.length > 0
 
   // The hour, first on the sheet when the day is still under way — added after the hasData
   // decision, like the schedule check below, so it never makes an empty day look worth a recap.
@@ -436,6 +481,8 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   if (bRec != null) base.push(`avg recovery ${roundTo(bRec)}%`)
   const bSleep = avg(baseHealth.map(x => x.sleep_total_min!))
   if (bSleep != null) base.push(`avg sleep ${fmtDuration(bSleep)}`)
+  const bSteps = avg(baseHealth.map(x => x.steps!).filter(v => v != null && v > 0))
+  if (bSteps != null) base.push(`avg steps ${fmtSteps(bSteps)}`)
   if (base.length) lines.push(`Prior 7 days, for comparison: ${base.join(', ')}`)
 
   return { lines, stats, hasData }
@@ -446,24 +493,29 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
 export async function weeklyDigestFacts(db: D1Database, start: string, end: string, rules: ProtocolRule[], today: string): Promise<DigestFacts> {
   const prevStart = shiftDays(start, -7)
   const prevEnd = shiftDays(start, -1)
-  const [journal, health, workouts, prevJournal, prevHealth, prevWorkouts, labDates, estimates, trendJournal, targets] = await Promise.all([
+  const [journal, spanHealth, workouts, prevJournal, prevWorkouts, labDates, estimates, trendJournal, { targets, profile, scans }, weighIns] = await Promise.all([
     journalInRange(db, start, end),
-    healthInRange(db, start, end),
+    // From four weeks before the week began: each day's readiness cue reads the 28 days of strain
+    // before it. The week's own rows and the previous week's are cut from the same read.
+    healthInRange(db, shiftDays(start, -CHRONIC_DAYS), end),
     workoutsInRange(db, start, end),
     journalInRange(db, prevStart, prevEnd),
-    healthInRange(db, prevStart, prevEnd),
     workoutsInRange(db, prevStart, prevEnd),
     labDatesInRange(db, start, end),
     loadEstimateIndex(db),
+    // Six weeks: the HRV baselines of the week's cues, and the scorecard's 28 days of intake.
     journalInRange(db, shiftDays(end, -TREND_LOOKBACK_DAYS), end),
-    intakeTargetsOn(db, end)
+    intakeTargetsOn(db, end),
+    weighInsThrough(db, end)
   ])
+  const health = spanHealth.filter(x => x.date >= start)
+  const prevHealth = spanHealth.filter(x => x.date >= prevStart && x.date <= prevEnd)
 
   const weights = journal.map(e => e.weight_lbs).filter((v): v is number => v != null)
   const lines: string[] = []
   // The trend and its rate carry the week (shared/utils/weightTrend.ts); the first-to-last
   // delta the line used to lead with is two single weigh-ins, mostly water.
-  const wt = weightTrend(weighInsOf(trendJournal), end)
+  const wt = weightTrend(weighInsOf(weighIns), end)
   if (weights.length) {
     const last = weights[weights.length - 1]!
     lines.push(`Weight: ${last} lbs on the last weigh-in; ${describeTrend(wt)}; week avg ${roundTo(avg(weights)!)}, range ${Math.min(...weights)}–${Math.max(...weights)}`)
@@ -498,6 +550,9 @@ export async function weeklyDigestFacts(db: D1Database, start: string, end: stri
     ].filter(Boolean)
     lines.push(`Avg sleep: ${fmtDuration(sleep)}/night${stages.length ? ` (${stages.join(', ')})` : ''}`)
   }
+  // What the home page called each morning of the week (audit #44 item 82).
+  const cues = readinessWeekFact(eachDay(start, end).map(date => ({ date, cue: readiness(trendJournal, spanHealth, date) })))
+  if (cues) lines.push(cues)
 
   const fat = avg(health.map(h => h.body_fat_pct!))
   const lean = avg(health.map(h => h.lean_body_mass_lbs!))
@@ -522,7 +577,13 @@ export async function weeklyDigestFacts(db: D1Database, start: string, end: stri
   if (workouts.length) {
     const totalMin = workouts.reduce((s, w) => s + (w.duration_min ?? 0), 0)
     const totalCal = workouts.reduce((s, w) => s + (w.calories ?? 0), 0)
-    lines.push(`Workouts: ${workouts.length} sessions, ${roundTo(totalMin)} min total${totalCal ? `, ${Math.round(totalCal)} kcal` : ''}`)
+    // Everything on the workouts list is counted here; the scorecard's Training row counts only
+    // the sessions (a commute or a walk is activity, not training), so the two are told apart.
+    const training = workouts.filter(w => isTrainingType(w.workout_type)).length
+    const other = workouts.length - training
+    lines.push(other
+      ? `Workouts: ${workouts.length} logged, ${roundTo(totalMin)} min total${totalCal ? `, ${Math.round(totalCal)} kcal` : ''} — ${training} of them training session${training === 1 ? '' : 's'}, ${other === 1 ? 'the other a walk, commute or the like' : `the other ${other} walks, commutes or the like`}`
+      : `Workouts: ${workouts.length} sessions, ${roundTo(totalMin)} min total${totalCal ? `, ${Math.round(totalCal)} kcal` : ''}`)
   }
   else lines.push('Workouts: none')
 
@@ -575,8 +636,33 @@ export async function weeklyDigestFacts(db: D1Database, start: string, end: stri
   if (pWater.days) base.push(`water ~${pWater.perDay} oz/day`)
   const pFood = foodSummary(prevJournal, estimates)
   if (pFood.daysCovered) base.push(`≈ ${pFood.kcal} kcal/day, ${pFood.protein_g} g protein/day`)
+  const pSteps = avg(prevHealth.map(h => h.steps!).filter(v => v != null && v > 0))
+  if (pSteps != null) base.push(`${fmtSteps(pSteps)} steps/day`)
   if (prevJournal.length || prevHealth.length || prevWorkouts.length) {
     lines.push(`Previous week (${fmtDay(prevStart)} – ${fmtDay(prevEnd)}), for comparison: ${base.join(', ')}`)
+  }
+
+  const hasData = journal.length > 0 || health.length > 0 || workouts.length > 0
+
+  // The scorecard the dashboard prints above the weekly's prose (audit #43 item 79), from the same
+  // function and the same inputs as the page: the whole weigh-in history, six weeks of days, every
+  // scan, the profile's targets and phase. A recap written without it disagreed with the table
+  // beside it (audit #44 item 82). Only for a week with something in it.
+  if (hasData) {
+    const firstFull = trendJournal[0]?.date ?? start
+    const rows = weeklyScorecard({
+      start,
+      end,
+      journal: [...weighIns.filter(w => w.date < firstFull), ...trendJournal],
+      health,
+      workouts,
+      estimates,
+      scans: scans.map(s => ({ date: s.date, fat_lbs: s.total?.fat_mass_lbs, lean_lbs: s.total?.lean_mass_lbs })),
+      proteinTarget: targets.protein?.grams ?? null,
+      waterGoalOz: targets.waterGoalOz,
+      phase: phaseIntent(profile)
+    })
+    if (rows.length) lines.push('', SCORECARD_FACT_HEAD, ...scorecardFactLines(rows))
   }
 
   const stats = {
@@ -598,7 +684,6 @@ export async function weeklyDigestFacts(db: D1Database, start: string, end: stri
     avg_protein_g_est: food.daysCovered ? food.protein_g : null
   }
 
-  const hasData = journal.length > 0 || health.length > 0 || workouts.length > 0
   return { lines, stats, hasData }
 }
 

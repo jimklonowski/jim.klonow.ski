@@ -194,6 +194,119 @@ test('a note is flattened to one line and cut at 280 characters', async () => {
   assert.equal(note.length, 'Your note for the day — Sat Nov 14: ""'.length + 280)
 })
 
+// ── what the dashboard already shows beside the recap (audit #44 item 82) ────
+
+/**
+ * The fortnight with a month behind it and the watch's extras on it: HRV and strain from
+ * Oct 15 (the readiness cue needs four weeks of both), steps, and when each night began.
+ */
+const withHistory = () => {
+  const { db, d1 } = seeded()
+  for (let n = 0; n < 18; n++) {
+    const date = `2026-${n < 17 ? '10' : '11'}-${String(n < 17 ? 15 + n : 1).padStart(2, '0')}`
+    insert(db, 'journal_entries', { date, hrv: n % 2 ? 52 : 48 })
+    insert(db, 'health_metrics', { date, strain: 10 })
+  }
+  const watch = db.prepare('UPDATE health_metrics SET steps = ?, sleep_start = ? WHERE date = ?')
+  // The watch prints local time with its offset; Whoop writes the instant in UTC (05:20Z = 23:20 CST).
+  watch.run(null, '2026-11-04 23:00:00 -0600', '2026-11-05')
+  watch.run(null, '2026-11-07 23:10:00 -0600', '2026-11-08')
+  watch.run(8000, '2026-11-10T05:20:00.000Z', '2026-11-10')
+  watch.run(7000, '2026-11-11T05:30:00.000Z', '2026-11-11')
+  watch.run(9000, '2026-11-12T05:40:00.000Z', DAY)
+  return { db, d1 }
+}
+
+test('a day: the readiness cue, the bedtime against the nights before, and the steps', async () => {
+  const day = await dailyDigestFacts(withHistory().d1, DAY, RULES, TODAY)
+  // HRV 54 against 22 readings in the 28 days before (mean 50.1); strain 8, 10, 9.5, 11 in the
+  // week before (9.6) against 9.9 over the 22 days with a figure: neither says hold back.
+  assert.match(lineOf(day, 'Readiness cue'), /^Readiness cue for the day \(the home page's call, .+\): good to train — HRV 54 ms is \d\.\d SD over your 28-day 50; 7-day strain 9\.6 is 0\.97× your 4-week 9\.9$/)
+  // 23:00, 23:10, 23:20, 23:30 before it: 23:15 on average, moving by ±11 minutes.
+  assert.equal(lineOf(day, 'Bedtime'), 'Bedtime (when the night\'s sleep began): 23:40 — 25 min later than the average of the 4 nights before it on file (23:15, varying ±11 min)')
+  assert.equal(lineOf(day, 'Steps:'), 'Steps: 9,000')
+  assert.ok(lineOf(day, 'Prior 7 days').endsWith(', avg sleep 6h 52m, avg steps 7,500'), 'the two days that counted steps')
+  // In reading order: the night, then the cue; the steps after the workout.
+  const at = prefix => day.lines.findIndex(l => l.startsWith(prefix))
+  assert.ok(at('Sleep:') < at('Bedtime') && at('Bedtime') < at('Readiness cue') && at('Readiness cue') < at('Doses logged'))
+  assert.ok(at('Workouts:') < at('Steps:') && at('Steps:') < at('Sodas:'))
+  // Still under way, the steps are a running total; the night and the cue are settled.
+  const open = await dailyDigestFacts(withHistory().d1, DAY, RULES, DAY, '15:20')
+  assert.equal(lineOf(open, 'Steps so far:'), 'Steps so far: 9,000')
+  assert.equal(lineOf(open, 'Bedtime'), lineOf(day, 'Bedtime'))
+  // Without the history there is no cue, and none is invented.
+  const bare = await dailyDigestFacts(seeded().d1, DAY, RULES, TODAY)
+  assert.equal(bare.lines.some(l => /^(Readiness cue|Bedtime|Steps)/.test(l)), false)
+})
+
+test('what the watch files by itself never makes an empty day worth a recap', async () => {
+  const { db, d1 } = withHistory()
+  // Saturday: nothing logged. The watch counted steps, and the history can still call a cue.
+  insert(db, 'health_metrics', { date: '2026-11-14', steps: 5000 })
+  const quiet = await dailyDigestFacts(d1, '2026-11-14', RULES, TODAY)
+  assert.equal(lineOf(quiet, 'Steps:'), 'Steps: 5,000')
+  assert.match(lineOf(quiet, 'Readiness cue'), /7-day strain/)
+  assert.equal(quiet.hasData, false, 'steps and a cue are context, like the schedule and the baseline')
+})
+
+test('a week: the scorecard is the table the page prints, row for row', async () => {
+  const week = await weeklyDigestFacts(seeded().d1, ...WEEK, RULES, TODAY)
+  const head = week.lines.findIndex(l => l.startsWith('Scorecard — the table the dashboard prints above this summary'))
+  assert.ok(head > 0 && week.lines[head - 1] === '', 'its own block, after a blank line')
+  const rows = week.lines.slice(head + 1)
+  assert.match(rows[0], /^- Weight trend: [\d.]+ lb — −\d\.\d lb on the week · −\d\.\d lb\/wk over 14 d$/)
+  assert.deepEqual(rows.slice(1), [
+    // Friday is the one day logged whole (1200 kcal, 60 g); no scan pair prices a pound.
+    '- Intake: 1,200 kcal/day — 1 of 7 days logged whole · no maintenance figure yet',
+    '- Protein: 60 g/day — target 150 g · 0 of 1 days met',
+    '- Training: 2 sessions — 106 min across 2 days',
+    '- Sleep: 7h 00m/night — 3 nights',
+    '- Soda: 3 — ~44 oz · 2 of 7 days',
+    '- Caffeine: 75 mg/day — 2 days with any · after 14:00 on 2',
+    '- Water: 80 oz/day — 2 of 7 days logged · goal 100 oz, met on 1'
+  ])
+  // The trend in the Weight line and in the table are one number: both run the whole history.
+  assert.equal(/trend ([\d.]+) lbs/.exec(lineOf(week, 'Weight:'))[1], /^- Weight trend: ([\d.]+) lb/.exec(rows[0])[1])
+  assert.equal(week.lines.some(l => l.startsWith('Readiness cue')), false, 'a fortnight of history calls no cue')
+})
+
+test('a week: steps, the bedtime\'s spread, the cues, and a walk told apart from training', async () => {
+  const { db, d1 } = withHistory()
+  insert(db, 'workouts', { external_id: 'hae:w9', date: '2026-11-14', workout_type: 'Walking', start_time: '2026-11-14 10:00:00 -0600', duration_min: 30, calories: 100 })
+  const week = await weeklyDigestFacts(d1, ...WEEK, RULES, TODAY)
+  const row = label => lineOf(week, `- ${label}:`)
+  assert.equal(row('Steps'), '- Steps: 8,000/day — 3 days counted · low 7,000, high 9,000')
+  // 23:20, 23:30, 23:40: a spread of 8 minutes.
+  assert.equal(row('Sleep'), '- Sleep: 7h 00m/night — 3 nights · bedtime ±8 min')
+  assert.equal(row('Training'), '- Training: 2 sessions — 106 min across 2 days · 1 walk, commute or the like not counted')
+  // The Workouts line counts everything logged and says how that differs from the table.
+  assert.equal(lineOf(week, 'Workouts:'), 'Workouts: 3 logged, 136 min total, 860 kcal — 2 of them training sessions, the other a walk, commute or the like')
+  assert.equal(week.stats.workouts, 3, 'the stored stat is unchanged: everything logged')
+  // One cue a day: HRV carries Monday to Wednesday (too few strain days yet), strain alone Saturday.
+  const cues = lineOf(week, 'Readiness cue by day')
+  const counted = [...cues.split('): ')[1].matchAll(/ on (\d+)/g)].reduce((n, m) => n + Number(m[1]), 0)
+  assert.equal(counted, 7, cues)
+  assert.ok(!cues.includes('no cue on'))
+  // The week before had no step counts: nothing is added to its line.
+  assert.ok(!lineOf(week, 'Previous week').includes('steps'))
+})
+
+test('a week: the training phase on the profile puts the Phase row in the block', async () => {
+  const { db, d1 } = seeded()
+  for (const [key, value] of [['phase', 'cut'], ['target_rate_lb_wk', '0.5'], ['phase_since', '2026-11-01']]) insert(db, 'profile', { key, value, updated_at: 'x' })
+  const week = await weeklyDigestFacts(d1, ...WEEK, RULES, TODAY)
+  assert.match(lineOf(week, '- Phase:'), /^- Phase: cut −0\.5 lb\/wk — trend −\d\.\d lb\/wk · /)
+  // A phase that began after the week ended was not the week's phase: no row.
+  const later = seeded()
+  for (const [key, value] of [['phase', 'cut'], ['target_rate_lb_wk', '0.5'], ['phase_since', '2026-11-16']]) insert(later.db, 'profile', { key, value, updated_at: 'x' })
+  assert.equal((await weeklyDigestFacts(later.d1, ...WEEK, RULES, TODAY)).lines.some(l => l.startsWith('- Phase:')), false)
+})
+
+test('an empty week carries no scorecard', async () => {
+  const week = await weeklyDigestFacts(seeded().d1, '2026-08-03', '2026-08-09', [], TODAY)
+  assert.equal(week.lines.some(l => l.startsWith('Scorecard') || l.startsWith('- ')), false)
+})
+
 // ── the long window, and what happens when the database is not whole ─────────
 
 test('the trend window is the 120 days to the period\'s end, read once each', async () => {

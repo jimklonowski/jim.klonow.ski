@@ -98,6 +98,18 @@ const stdev = (xs: number[]) => {
   return Math.sqrt(mean(xs.map(x => (x - mu) ** 2)))
 }
 
+/** Nights with a readable start that a bedtime average or spread needs. */
+export const MIN_BEDTIMES = 3
+
+/**
+ * The nights' bedtimes as one figure: how many could be read, their mean (minutes after noon,
+ * bedtimeMinutes' scale) and how much they moved (SD, minutes). Null under MIN_BEDTIMES nights.
+ */
+export function bedtimeStats(stamps: ReadonlyArray<string | null | undefined>): { n: number, mean: number, sd: number } | null {
+  const beds = stamps.map(bedtimeMinutes).filter((v): v is number => v != null)
+  return beds.length >= MIN_BEDTIMES ? { n: beds.length, mean: mean(beds), sd: stdev(beds) } : null
+}
+
 /** The week's rows, in reading order. */
 export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
   const days = eachDay(i.start, i.end)
@@ -203,8 +215,8 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
   const nights = health.filter(h => typeof h.sleep_total_min === 'number' && h.sleep_total_min > 0)
   if (nights.length) {
     const avg = mean(nights.map(h => h.sleep_total_min!))
-    const beds = nights.map(h => bedtimeMinutes(h.sleep_start)).filter((v): v is number => v != null)
-    const spread = beds.length >= 3 ? Math.round(stdev(beds)) : null
+    const beds = bedtimeStats(nights.map(h => h.sleep_start))
+    const spread = beds ? Math.round(beds.sd) : null
     rows.push({
       key: 'sleep',
       label: 'Sleep',
