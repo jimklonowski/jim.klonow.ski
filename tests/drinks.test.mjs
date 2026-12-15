@@ -34,6 +34,14 @@ test('a version of a table drink reads that drink\'s figures, not a typical soda
   assert.deepEqual(at('Mtn Dew'), at('Mountain Dew'))
   assert.deepEqual(at('Pibb Xtra'), at('Mr Pibb'))
   assert.equal(at('Fanta Grape').caffeine_mg, 0)
+  // Grape Crush is on the picker with no row of its own: it reads the table's Crush until its
+  // label is entered by hand.
+  assert.ok(DRINK_GROUPS.find(g => g.kind === 'soda').names.includes('Grape Crush'))
+  assert.deepEqual(at('Grape Crush'), at('Orange Crush'))
+  assert.equal(drinkSource('Grape Crush'), 'table')
+  // The half-litre bottle: 16.9 oz of it, not 16 and not 12.
+  assert.equal(drinkFigures('Grape Crush', '16.9oz bottle').oz, 16.9)
+  assert.equal(drinkFigures('Grape Crush', '16.9oz bottle').kcal, Math.round(at('Orange Crush').kcal * 16.9 / 12))
   // The base drink's caffeine stays under "diet" / "zero"; only the sugar goes.
   assert.deepEqual(at('Diet Dr Pepper'), { kind: 'soda', kcal: 0, caffeine_mg: 41, sodium_mg: 55, sugar_g: 0 })
   assert.equal(at('Diet Mountain Dew').caffeine_mg, 54)

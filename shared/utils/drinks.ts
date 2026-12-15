@@ -223,7 +223,7 @@ export function drinkInfo(name: string | null | undefined, labels?: DrinkLabels 
 
 /** The picker's list, grouped by kind in display spelling (app/data/journal.ts builds its items from it). */
 export const DRINK_GROUPS: Array<{ kind: DrinkKind, label: string, names: string[] }> = [
-  { kind: 'soda', label: 'Soda', names: ['Dr Pepper', 'Dr Pepper Cherry', 'Coke', 'Cherry Coke', 'Diet Coke', 'Coke Zero', 'Wild Cherry Pepsi', 'Sprite', '7 Up', '7 Up Shirley Temple', 'Mountain Dew', 'Root Beer', 'Mr Pibb', 'Orange Fanta', 'Orange Crush', 'Canada Dry', 'Canada Dry Fruit Splash', 'Ginger Ale'] },
+  { kind: 'soda', label: 'Soda', names: ['Dr Pepper', 'Dr Pepper Cherry', 'Coke', 'Cherry Coke', 'Diet Coke', 'Coke Zero', 'Wild Cherry Pepsi', 'Sprite', '7 Up', '7 Up Shirley Temple', 'Mountain Dew', 'Root Beer', 'Mr Pibb', 'Orange Fanta', 'Orange Crush', 'Grape Crush', 'Canada Dry', 'Canada Dry Fruit Splash', 'Ginger Ale'] },
   { kind: 'sports', label: 'Sports drink', names: ['Gatorade', 'Gatorade Zero', 'Powerade', 'Powerade Zero', 'Body Armor', 'Body Armor Lyte', 'Propel', 'Pedialyte'] },
   { kind: 'energy', label: 'Energy drink', names: ['Red Bull', 'Monster', 'Celsius'] },
   { kind: 'coffee', label: 'Coffee', names: ['Coffee', 'Cold Brew'] },
