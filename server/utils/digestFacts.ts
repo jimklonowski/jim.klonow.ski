@@ -14,6 +14,7 @@ import { TREND_LOOKBACK_DAYS, describeTrend, weighInsOf, weightTrend } from '#sh
 import { MEAL_SLOTS, MEAL_SLOT_LABELS, dayNutrition, hasFullFigures, isWholeDay, mealHistory, type EstimateIndex } from '#shared/utils/nutrition'
 import { CHRONIC_DAYS, readiness } from '#shared/utils/readiness'
 import { SCORECARD_FACT_HEAD, bedtimeDayFact, readinessDayFact, readinessWeekFact, scorecardFactLines } from '#shared/utils/digestCues'
+import { offBaseline, offBaselineFact, offBaselineWeekFact } from '#shared/utils/offBaseline'
 import { weeklyScorecard } from '#shared/utils/weeklyScorecard'
 import { isTrainingType } from '#shared/utils/trainingSplit'
 import { phaseIntent } from '#shared/utils/phase'
@@ -53,7 +54,8 @@ function doseDatesOf(entries: JournalRow[]): Map<string, Set<string>> {
 // The columns the digest reads (see the SELECTs below).
 type HealthRow = Pick<HealthMetricsEntry,
   'date' | 'recovery_score' | 'strain' | 'sleep_total_min' | 'sleep_performance_pct'
-  | 'sleep_deep_min' | 'sleep_rem_min' | 'body_fat_pct' | 'lean_body_mass_lbs' | 'steps' | 'sleep_start'>
+  | 'sleep_deep_min' | 'sleep_rem_min' | 'body_fat_pct' | 'lean_body_mass_lbs' | 'steps' | 'sleep_start'
+  | 'skin_temp_c' | 'whoop_resp_rate' | 'resp_rate' | 'whoop_rhr'>
 type WorkoutRow = Pick<WorkoutEntry, 'date' | 'workout_type' | 'duration_min' | 'calories' | 'avg_hr'> & { strain?: number | null }
 
 const JOURNAL_COLS = `date, weight_lbs, bp_systolic, bp_diastolic, rhr, ${PREFERRED_HRV_SQL} AS hrv, peptides, sodas, water, food, notes`
@@ -108,7 +110,7 @@ async function journalInRange(db: D1Database, start: string, end: string): Promi
 
 async function healthInRange(db: D1Database, start: string, end: string): Promise<HealthRow[]> {
   const { results } = await db.prepare(
-    'SELECT date, recovery_score, strain, sleep_total_min, sleep_performance_pct, sleep_deep_min, sleep_rem_min, body_fat_pct, lean_body_mass_lbs, steps, sleep_start FROM health_metrics WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC'
+    'SELECT date, recovery_score, strain, sleep_total_min, sleep_performance_pct, sleep_deep_min, sleep_rem_min, body_fat_pct, lean_body_mass_lbs, steps, sleep_start, skin_temp_c, whoop_resp_rate, resp_rate, whoop_rhr FROM health_metrics WHERE date >= ?1 AND date <= ?2 ORDER BY date ASC'
   ).bind(start, end).all()
   return (results ?? []).map(r => ({
     date: r.date as string,
@@ -121,7 +123,12 @@ async function healthInRange(db: D1Database, start: string, end: string): Promis
     body_fat_pct: (r.body_fat_pct as number | null) ?? null,
     lean_body_mass_lbs: (r.lean_body_mass_lbs as number | null) ?? null,
     steps: (r.steps as number | null) ?? null,
-    sleep_start: (r.sleep_start as string | null) ?? null
+    sleep_start: (r.sleep_start as string | null) ?? null,
+    // The night's body signals, for the off-baseline cue (shared/utils/offBaseline.ts).
+    skin_temp_c: (r.skin_temp_c as number | null) ?? null,
+    whoop_resp_rate: (r.whoop_resp_rate as number | null) ?? null,
+    resp_rate: (r.resp_rate as number | null) ?? null,
+    whoop_rhr: (r.whoop_rhr as number | null) ?? null
   }))
 }
 
@@ -383,6 +390,10 @@ export async function dailyDigestFacts(db: D1Database, date: string, rules: Prot
   // The cue the home page showed for the day: an easy day, a steady one, or good to train.
   const cue = readiness(trendJournal, [...monthHealth, ...health], date)
   if (cue) context(readinessDayFact(cue))
+  // The night's skin temp, breathing rate and resting HR against their own four weeks (audit #44
+  // item 84): said only when two ran well over — the home page's line under the cue.
+  const offLine = offBaselineFact(offBaseline(trendJournal, [...monthHealth, ...health], date))
+  if (offLine) context(offLine)
 
   const doses = (entry?.peptides ?? []).map(p => `${p.compound} ${p.dose}${p.unit}`)
   if (doses.length) lines.push(`Doses logged: ${doses.join(', ')}`)
@@ -553,6 +564,9 @@ export async function weeklyDigestFacts(db: D1Database, start: string, end: stri
   // What the home page called each morning of the week (audit #44 item 82).
   const cues = readinessWeekFact(eachDay(start, end).map(date => ({ date, cue: readiness(trendJournal, spanHealth, date) })))
   if (cues) lines.push(cues)
+  // The nights that ran off their own baseline (item 84), each once.
+  const offNights = offBaselineWeekFact(eachDay(start, end).map(date => ({ date, read: offBaseline(trendJournal, spanHealth, date) })))
+  if (offNights) lines.push(offNights)
 
   const fat = avg(health.map(h => h.body_fat_pct!))
   const lean = avg(health.map(h => h.lean_body_mass_lbs!))

@@ -41,6 +41,16 @@
           <span class="text-ghost shrink-0">├</span>
           <span class="text-accent truncate">{{ prepLine }}</span>
         </div>
+        <!-- A draw in the next few days on a night the body ran off its baseline (item 84):
+             wraps rather than truncating — it is the one line here that may change the plan. -->
+        <div
+          v-if="caution"
+          class="flex gap-2.5 min-w-0"
+          data-draw-caution
+        >
+          <span class="text-ghost shrink-0">├</span>
+          <span class="text-warn">{{ drawCautionShort(caution) }}</span>
+        </div>
         <div class="flex gap-2.5 min-w-0">
           <span class="text-ghost shrink-0">└</span>
           <span
@@ -120,6 +130,7 @@ import { activePrep, drawLabel, nextPlannedDraw, plannedDrawStates, purposeLines
 import { courseRetests } from '#shared/utils/accutane'
 import type { Cycle } from '#shared/utils/cycles'
 import { diffDays } from '#shared/utils/dates'
+import { drawCautionFor, drawCautionShort, type OffBaseline } from '#shared/utils/offBaseline'
 import { isEstradiolKey } from '#shared/utils/estradiol'
 import { RETEST_RULES, dueCounts, markersDue, type RetestDraw } from '#shared/utils/retest'
 import { BIOMARKERS } from '~/data/biomarkers'
@@ -139,7 +150,9 @@ const props = withDefaults(defineProps<{
   cycles?: Cycle[]
   /** The markers the owner is not tracking (the profile's `retest_untracked`, parsed). */
   untracked?: ReadonlySet<string>
-}>(), { draws: () => [], cycles: () => [], untracked: () => new Set<string>() })
+  /** The latest night against its baseline (shared/utils/offBaseline.ts), as of today. */
+  offBaseline?: OffBaseline | null
+}>(), { draws: () => [], cycles: () => [], untracked: () => new Set<string>(), offBaseline: null })
 
 const today = useToday()
 
@@ -156,6 +169,9 @@ const big = computed(() => {
 const bigClass = computed(() =>
   next.value?.status === 'overdue' ? 'text-warn' : next.value?.status === 'today' ? 'text-accent' : 'text-hi'
 )
+
+/** The off-baseline caution, when the next draw is close and the night ran off (item 84). */
+const caution = computed(() => next.value && next.value.status !== 'overdue' ? drawCautionFor(props.offBaseline, next.value.plan.date, today.value) : null)
 
 /** "prep now: hold biotin · fast from 20:00" — only once something is in force. */
 const prepLine = computed(() => {

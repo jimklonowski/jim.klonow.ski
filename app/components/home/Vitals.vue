@@ -99,6 +99,24 @@
         :key="reason"
       > · {{ reason }}</span>
     </p>
+    <!-- The body off its own baseline (audit #44 item 84): two of the night's skin temp,
+         breathing rate and resting HR well over their last 28 nights. Only when it fires, and
+         what it can mean in words beside it — a tooltip says nothing on a phone. -->
+    <div
+      v-if="off?.flagged"
+      data-scrub
+      data-off-baseline
+      class="text-small leading-[1.6]"
+      :class="ready ? 'mt-1' : 'mt-3 pt-2.5 border-t border-line-soft'"
+    >
+      <p class="text-muted">
+        <span class="text-meta text-faint uppercase tracking-widest">Off baseline</span>
+        <span class="text-warn"> ● {{ offBaselineLine(off) }}</span>
+      </p>
+      <p class="text-meta text-faint">
+        {{ OFF_BASELINE_MEANING }}
+      </p>
+    </div>
 
     <p
       v-if="!rows.length"
@@ -117,6 +135,7 @@ import { RECOVERY_GREEN_MIN } from '#shared/utils/recovery'
 import { bpCategory, bpWeekAverage } from '#shared/utils/bloodPressure'
 import { shiftDays } from '#shared/utils/dates'
 import { readiness } from '#shared/utils/readiness'
+import { OFF_BASELINE_MEANING, offBaseline, offBaselineLine } from '#shared/utils/offBaseline'
 import { RATE_FLAT_LBS_WK, fmtRate, weightTrend } from '#shared/utils/weightTrend'
 
 /**
@@ -171,6 +190,8 @@ function pair<T extends { date: string }>(list: T[], pick: (row: T) => number | 
 // --- readiness: an easy day or not, from load and HRV (shared/utils/readiness.ts) ---
 const ready = computed(() => readiness(props.entries, props.metrics, asOf.value))
 const READY_TONE = { easy: 'text-warn', steady: 'text-dim', go: 'text-accent' } as const
+// The night against its own four weeks (shared/utils/offBaseline.ts), for the shown day.
+const off = computed(() => offBaseline(props.entries, props.metrics, asOf.value))
 const readyTitle = computed(() => {
   const r = ready.value
   if (!r) return undefined

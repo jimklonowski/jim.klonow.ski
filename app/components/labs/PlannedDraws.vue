@@ -56,6 +56,16 @@
         >
           {{ footLine }}
         </p>
+        <!-- Never folded either: a draw in the next few days on a night the body ran off its
+             own baseline (item 84) — the plan may want moving. -->
+        <p
+          v-if="caution"
+          class="text-small text-warn mt-1.5"
+          data-draw-caution
+        >
+          {{ drawCaution(caution) }}
+          <span class="text-faint">{{ offBaselineLine(caution) }}.</span>
+        </p>
         <!-- Never folded: the one line here that asks for something to be done. -->
         <p
           v-if="next.status === 'overdue'"
@@ -372,6 +382,7 @@ import type { PlannedDraw, PlannedDrawState, PrepReminder } from '#shared/utils/
 import { countdownLabel, drawLabel, nextOpen, plannedDrawStates, prepReminders, purposeLines } from '#shared/utils/plannedDraws'
 import { cycleCheckpoints } from '#shared/utils/cycles'
 import { diffDays, shiftDays } from '#shared/utils/dates'
+import { drawCaution, drawCautionFor, offBaseline, offBaselineLine } from '#shared/utils/offBaseline'
 import { decidingDraws, type DecidingDraw } from '#shared/utils/goalDraws'
 import { goalLabel } from '#shared/utils/markerGoals'
 import { fmtMarkerValue } from '#shared/utils/markerValue'
@@ -406,6 +417,17 @@ const states = computed(() => plannedDrawStates(props.plans, props.drawDates, to
 // The same pick as the home strip and the labs header (nextOpen), so the three can't disagree.
 const next = computed(() => nextOpen(states.value))
 const others = computed(() => states.value.filter(s => s !== next.value).reverse())
+
+// Last night against its own four weeks (item 84): a caution beside a draw in the next few days.
+// The two lists are fetched after mount and shared with the rest of the site; until they land
+// there is simply no caution.
+const { data: journalList } = useJournalEntries()
+const { data: healthList } = useHealthMetricsEntries()
+const caution = computed(() => {
+  const n = next.value
+  if (!n || n.status === 'overdue') return null
+  return drawCautionFor(offBaseline(journalList.value ?? [], healthList.value ?? [], today.value), n.plan.date, today.value)
+})
 const historyOpen = ref(false)
 
 const headerLabel = computed(() =>

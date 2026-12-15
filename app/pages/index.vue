@@ -254,6 +254,7 @@
         :draws="draws"
         :cycles="cycles"
         :untracked="untracked"
+        :off-baseline="offToday"
       />
     </section>
 
@@ -381,6 +382,7 @@
 
 <script setup lang="ts">
 import { diffDays, shiftDays } from '#shared/utils/dates'
+import { offBaseline } from '#shared/utils/offBaseline'
 import { E2_IMMUNOASSAY, E2_SENSITIVE } from '#shared/utils/estradiol'
 import { workoutStartMs } from '#shared/utils/time'
 import { isFullAccessRole } from '#shared/utils/access'
@@ -578,6 +580,9 @@ const untracked = computed(() => parseUntracked(settingsProfile?.data.value?.ret
 
 // Reactive: the overnight PWA used to keep yesterday as today until a reload.
 const today = useToday()
+// Last night against its own four weeks (item 84), for the draw strip's caution: as of today,
+// whatever day the vitals card is scrubbed to.
+const offToday = computed(() => offBaseline(entries.value, healthMetrics.value, today.value))
 
 // What TICKER has earned and how it is built, so the digest's companion is the same pet as /ticker.
 const wardrobe = computed(() => wardrobeOf({

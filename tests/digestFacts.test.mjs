@@ -11,6 +11,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { d1Of, freshDb, insert } from './_fixtures/d1.mjs'
 import { installAutoImports } from './_fixtures/nitro.mjs'
 import { DAY, PROTOCOL, RULES, TODAY, WEEK, seedFortnight } from './_fixtures/fortnight.mjs'
+import { shiftDays } from '../shared/utils/dates.ts'
 
 await installAutoImports()
 const { dailyDigestFacts, digestTrends, weeklyDigestFacts } = await import('../server/utils/digestFacts.ts')
@@ -377,4 +378,33 @@ test('the blood-pressure goal is the owner\'s, the default only when none is on 
   blip.d1.fail(/FROM profile WHERE key = \?1/)
   await assert.rejects(() => dailyDigestFacts(blip.d1, DAY, RULES, TODAY), /Network connection lost/)
   await assert.rejects(() => weeklyDigestFacts(blip.d1, ...WEEK, RULES, TODAY), /Network connection lost/)
+})
+
+test('a night off its baseline is a line of the day and of the week, never a reason for a recap', async () => {
+  const { db, d1 } = seeded()
+  // Four weeks of quiet nights before DAY, then a hot, fast one.
+  for (let n = 1; n <= 28; n++) {
+    const date = shiftDays(DAY, -n)
+    const w = n % 2 ? 1 : -1
+    db.prepare('INSERT INTO health_metrics (date, skin_temp_c, whoop_resp_rate, whoop_rhr) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET skin_temp_c = excluded.skin_temp_c, whoop_resp_rate = excluded.whoop_resp_rate, whoop_rhr = excluded.whoop_rhr')
+      .run(date, 33.4 + 0.1 * w, 15 + 0.2 * w, 55 + w)
+  }
+  db.prepare('UPDATE health_metrics SET skin_temp_c = 34.3, whoop_resp_rate = 16.6, whoop_rhr = 56 WHERE date = ?').run(DAY)
+  const day = await dailyDigestFacts(d1, DAY, RULES, TODAY)
+  assert.equal(lineOf(day, 'Body off its baseline'), 'Body off its baseline the night before 2026-11-12 (each signal against its own last 28 nights; off = 2 SD and a clear rise over it): skin temp +0.9 °C (8.8 SD); breathing rate +1.6 br/min (7.9 SD); resting HR held (+1 bpm).')
+  const week = await weeklyDigestFacts(d1, ...WEEK, RULES, TODAY)
+  assert.match(lineOf(week, 'Nights the body ran off its baseline'), /: 2026-11-12 \(skin temp \+0\.9 °C \(8\.8 SD\), breathing rate \+1\.6 br\/min \(7\.9 SD\)\)\.$/)
+  // A quiet night says nothing at all.
+  db.prepare('UPDATE health_metrics SET skin_temp_c = 33.4, whoop_resp_rate = 15, whoop_rhr = 55 WHERE date = ?').run(DAY)
+  assert.equal((await dailyDigestFacts(d1, DAY, RULES, TODAY)).lines.some(l => l.startsWith('Body off')), false)
+  // On a day with nothing logged, the watch's signals alone do not make it worth a recap.
+  const empty = '2026-11-14'
+  for (let n = 1; n <= 28; n++) {
+    db.prepare('INSERT INTO health_metrics (date, skin_temp_c, whoop_resp_rate) VALUES (?, ?, ?) ON CONFLICT(date) DO UPDATE SET skin_temp_c = excluded.skin_temp_c, whoop_resp_rate = excluded.whoop_resp_rate')
+      .run(shiftDays(empty, -n), 33.4 + (n % 2 ? 0.1 : -0.1), 15 + (n % 2 ? 0.2 : -0.2))
+  }
+  db.prepare('INSERT INTO health_metrics (date, skin_temp_c, whoop_resp_rate) VALUES (?, 34.3, 16.6)').run(empty)
+  const quiet = await dailyDigestFacts(d1, empty, RULES, TODAY)
+  assert.ok(quiet.lines.some(l => l.startsWith('Body off its baseline')))
+  assert.equal(quiet.hasData, false)
 })
