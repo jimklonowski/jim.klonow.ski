@@ -7,8 +7,8 @@ import { d1Of, freshDb, insert, rowsOf } from './_fixtures/d1.mjs'
 import { installAutoImports } from './_fixtures/nitro.mjs'
 import { RULES, seedSql } from './_fixtures/protocol.mjs'
 import {
-  APPEND_DOSE_SQL, DUE_LEAD_MINUTES, clockMinus, dueDoseFor, dueDoseLabel, duePlan, dueTapMessage, oneDoseMessage, labelAmount,
-  resolveCompound, usualDoseTime
+  APPEND_DOSE_SQL, DUE_LEAD_MINUTES, clockMinus, dosesPerDay, dueDoseFor, dueDoseLabel, duePlan, dueTapMessage, oneDoseMessage, labelAmount,
+  resolveCompound, slotAmount, slotTime, takenDoses, usualDoseTime
 } from '../shared/utils/dueDoses.ts'
 import { isQuickKind } from '../shared/utils/quickLog.ts'
 import { zDoseTap } from '../shared/utils/schemas.ts'
@@ -149,13 +149,65 @@ test('the tap\'s body: every field optional, a blank compound is none; dose is a
   assert.equal(isQuickKind('dose'), true)
 })
 
+// --- twice a day: the schedule's "80 mg" a day taken as 40 in the morning and 40 in the evening ---
+
+const ISO = { compound: 'Isotretinoin', doseLabel: '80 mg', weekdays: [0, 1, 2, 3, 4, 5, 6], from: '2026-10-01' }
+/** The fortnight, with the capsule once a day for its first week and twice a day since. */
+function isoDays() {
+  return fortnight().map((e, i) => ({
+    ...e,
+    peptides: [...e.peptides, dose('04:30', 'Isotretinoin', 40, 'mg', 'oral'), ...(i >= 7 ? [dose('17:30', 'Isotretinoin', 40, 'mg', 'oral')] : [])]
+  }))
+}
+const isoRules = [...rules, ISO]
+
+test('doses a day are read from the log: twice on most of the last week is two, each with its own usual time', () => {
+  const days = isoDays()
+  assert.equal(dosesPerDay(days, 'Isotretinoin', TUE), 2)
+  assert.equal(dosesPerDay(days, 'HGH', TUE), 1)
+  assert.equal(dosesPerDay(days, 'Never Logged', TUE), 1)
+  assert.equal(slotTime(days, 'Isotretinoin', TUE, 0), '04:30')
+  assert.equal(slotTime(days, 'Isotretinoin', TUE, 1), '17:30')
+  assert.equal(usualDoseTime(days, 'Isotretinoin', TUE), '04:30', 'the first dose\'s time is the usual time it always was')
+  // Two capsules logged as two rows minutes apart are one dose.
+  assert.equal(takenDoses([dose('04:30', 'Isotretinoin', 40, 'mg', 'oral'), dose('04:35', 'Isotretinoin', 40, 'mg', 'oral'), dose('17:30', 'Isotretinoin', 40, 'mg', 'oral')], 'Isotretinoin').length, 2)
+  const doubled = isoDays().map(e => ({ ...e, peptides: [...e.peptides, dose('04:31', 'Isotretinoin', 40, 'mg', 'oral')] }))
+  assert.equal(dosesPerDay(doubled.slice(0, 7), 'Isotretinoin', TUE), 1, 'once a day, logged as two rows, stays once a day')
+  // The day's amount over the doses — unless the doses logged are the label's own amount.
+  assert.deepEqual(slotAmount({ dose: 80, unit: 'mg' }, 2, { dose: 40, unit: 'mg' }), { dose: 40, unit: 'mg' })
+  assert.deepEqual(slotAmount({ dose: 120, unit: 'mg' }, 2, { dose: 40, unit: 'mg' }), { dose: 60, unit: 'mg' }, 'a stepped dose splits too')
+  assert.deepEqual(slotAmount({ dose: 40, unit: 'mg' }, 2, { dose: 40, unit: 'mg' }), { dose: 40, unit: 'mg' }, 'a per-dose label')
+  assert.deepEqual(slotAmount({ dose: 80, unit: 'mg' }, 1, null), { dose: 80, unit: 'mg' })
+})
+
+test('the morning dose leaves the evening one due — later until its time — and both done is logged', () => {
+  const iso = plan => plan.due.filter(d => d.compound === 'Isotretinoin').map(d => [d.dose, d.unit, d.slot, d.slots, d.usualTime, d.now])
+  assert.deepEqual(iso(duePlan({ rules: isoRules, entries: isoDays(), date: TUE, time: '04:40' })), [[40, 'mg', 0, 2, '04:30', true]])
+
+  const morning = [...isoDays(), { date: TUE, peptides: [dose('04:41', 'Isotretinoin', 40, 'mg', 'oral')] }]
+  const at = time => duePlan({ rules: isoRules, entries: morning, date: TUE, time })
+  assert.deepEqual(iso(at('04:45')), [[40, 'mg', 1, 2, '17:30', false]])
+  assert.ok(!at('04:45').logged.includes('Isotretinoin'))
+  assert.equal(at('04:45').due.find(d => d.compound === 'Isotretinoin').taken, 1)
+  assert.deepEqual(iso(at('15:30')), [[40, 'mg', 1, 2, '17:30', true]], 'due from DUE_LEAD_MINUTES before its usual time')
+
+  const both = [...isoDays(), { date: TUE, peptides: [dose('04:41', 'Isotretinoin', 40, 'mg', 'oral'), dose('17:20', 'Isotretinoin', 40, 'mg', 'oral')] }]
+  const done = duePlan({ rules: isoRules, entries: both, date: TUE, time: '18:00' })
+  assert.deepEqual(iso(done), [])
+  assert.ok(done.logged.includes('Isotretinoin'))
+
+  // A back-filled day asks for every dose of it, each at its own usual time.
+  assert.deepEqual(iso(duePlan({ rules: isoRules, entries: isoDays(), date: TUE, time: null, everySlot: true })), [[40, 'mg', 0, 2, '04:30', true], [40, 'mg', 1, 2, '17:30', true]])
+  assert.deepEqual(iso(duePlan({ rules: isoRules, entries: morning, date: TUE, time: null, everySlot: true })), [[40, 'mg', 1, 2, '17:30', true]])
+})
+
 // --- the write, on the real schema ---
 
 const dosesOn = (db, date) => JSON.parse(rowsOf(db, 'SELECT peptides FROM journal_entries WHERE date = ?', date)[0]?.peptides ?? '[]')
 
 test('the append is one guarded statement: a compound the day holds is not written again', () => {
   const db = freshDb()
-  const run = (entry, since) => db.prepare(APPEND_DOSE_SQL).run(TUE, JSON.stringify(entry), entry.compound, since)
+  const run = (entry, since, stopAt = 1) => db.prepare(APPEND_DOSE_SQL).run(TUE, JSON.stringify(entry), entry.compound, since, stopAt)
   run(dose('05:15', 'HGH', 2.5, 'iu', 'right_glute'), '')
   assert.deepEqual(dosesOn(db, TUE), [dose('05:15', 'HGH', 2.5, 'iu', 'right_glute')], 'a day with no row yet gets one')
   run(dose('05:16', 'HGH', 2.5, 'iu', 'right_glute'), '')
@@ -171,14 +223,18 @@ test('the append is one guarded statement: a compound the day holds is not writt
   db.prepare('UPDATE journal_entries SET notes = ?, water = ? WHERE date = ?').run('kept', '[{"time":"06:00","oz":12}]', TUE)
   run(dose('20:00', 'Evening Capsule', 40, 'mg', 'oral'), '')
   assert.deepEqual(rowsOf(db, 'SELECT notes, water FROM journal_entries WHERE date = ?', TUE), [{ notes: 'kept', water: '[{"time":"06:00","oz":12}]' }])
+  // A due tap planned against one row of a twice-a-day compound writes the second, and only once.
+  run(dose('17:30', 'Evening Capsule', 40, 'mg', 'oral'), '', 2)
+  run(dose('17:31', 'Evening Capsule', 40, 'mg', 'oral'), '', 2)
+  assert.deepEqual(dosesOn(db, TUE).filter(p => p.compound === 'Evening Capsule').map(p => p.time), ['20:00', '17:30'])
 })
 
 /** A database holding the fixture schedule and the fortnight's log, and an owner's request on it. */
-function staged() {
+function staged(days = fortnight()) {
   const db = freshDb()
   const sql = seedSql()
   db.exec(Array.isArray(sql) ? sql.join('\n') : sql)
-  for (const day of fortnight()) insert(db, 'journal_entries', { date: day.date, peptides: day.peptides })
+  for (const day of days) insert(db, 'journal_entries', { date: day.date, peptides: day.peptides })
   const event = { context: { cloudflare: { env: { DB: d1Of(db) } }, auth: { role: 'owner', inviteId: null, issuedAt: 0, startedAt: 0 } } }
   return { db, event }
 }
@@ -249,6 +305,26 @@ test('a tap that names its compound logs one dose of it — scheduled today or n
   // A compound nothing is known about is refused, and nothing is written.
   await assert.rejects(logDoseTap(event, { date: TUE, time: '21:00', compound: 'Mystery', source: 'quick-log' }), e => e.statusCode === 422 && /no scheduled amount and no earlier dose/.test(e.message))
   assert.equal(dosesOn(db, TUE).length, 3)
+})
+
+test('twice a day: the morning tap logs the first dose and names the evening one, the evening tap logs it, a third adds nothing', async () => {
+  const { db, event } = staged(isoDays())
+  db.exec(`INSERT INTO protocol_items (id, name, kind, category, injected, on_hand, sort, created_at) VALUES (2001, 'Isotretinoin', 'logged', 'oral', 0, 0, 99, 'x');
+    INSERT INTO protocol_versions (item_id, from_date, to_date, dose_label, weekdays, created_at) VALUES (2001, '2026-10-01', NULL, '80 mg', '[0,1,2,3,4,5,6]', 'x');`)
+  const morning = await logDoseTap(event, { date: TUE, time: '04:40', source: 'one tap' })
+  assert.ok(morning.appended.some(p => p.compound === 'Isotretinoin' && p.dose === 40 && p.unit === 'mg'), 'half the day\'s 80 mg')
+  assert.deepEqual(morning.later.map(d => [d.compound, d.dose, d.usualTime]), [['Isotretinoin', 40, '17:30']])
+  assert.match(morning.message, /Later on 2026-11-10: \S+ 40 mg \(usually ~17:30\)\.$/)
+
+  const early = await logDoseTap(event, { date: TUE, time: '05:00', source: 'one tap' })
+  assert.deepEqual(early.appended, [], 'the evening dose is not logged at five in the morning')
+
+  const evening = await logDoseTap(event, { date: TUE, time: '17:25', source: 'one tap' })
+  assert.deepEqual(evening.appended, [dose('17:25', 'Isotretinoin', 40, 'mg', 'oral')])
+  const third = await logDoseTap(event, { date: TUE, time: '17:27', source: 'one tap' })
+  assert.deepEqual(third.appended, [])
+  assert.equal(third.message, `Everything due on ${TUE} is already logged.`)
+  assert.deepEqual(dosesOn(db, TUE).filter(p => p.compound === 'Isotretinoin').map(p => p.time), ['04:40', '17:25'])
 })
 
 test('a failed read fails the tap before anything is written', async () => {

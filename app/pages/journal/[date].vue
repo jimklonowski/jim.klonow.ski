@@ -1259,7 +1259,9 @@ const dueRows = computed(() => {
   if (!dueProtocol?.data.value || !dueCycles?.data.value || !allEntries.value) return []
   const onToday = form.date === editorToday.value
   const entries = [...allEntries.value.filter(e => e.date !== form.date), { date: form.date, peptides: form.peptides }].sort((a, b) => a.date.localeCompare(b.date))
-  return duePlan({ rules: effectiveRules(dueCycles.data.value, dueProtocol.rules.value), entries, date: form.date, time: onToday ? localTimeNow() : null }).due.filter(d => d.now)
+  // A back-filled day gets every dose of it — the morning and the evening one; today only the next
+  // dose of each compound, whose time is now.
+  return duePlan({ rules: effectiveRules(dueCycles.data.value, dueProtocol.rules.value), entries, date: form.date, time: onToday ? localTimeNow() : null, everySlot: !onToday }).due.filter(d => d.now)
 })
 function addDue() {
   const onToday = form.date === editorToday.value

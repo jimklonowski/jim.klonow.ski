@@ -88,11 +88,12 @@ export async function logDoseTap(event: H3Event, tap: DoseTap): Promise<DoseTapR
   // (see dayRow in the quick-log route — a null here would log the write as the day's creation).
   const before = targets.length ? await db.prepare('SELECT * FROM journal_entries WHERE date = ?1').bind(date).first<Record<string, unknown>>() : null
   const held = dosesOf(before?.peptides)
-  // A due tap is stopped by any dose of the compound on the day; a named one only by a dose in
-  // the last few minutes (a second capsule that evening is a real dose, the same tag twice is not).
+  // A due tap is stopped by a dose of the compound the plan did not see (a doubled tap — the
+  // evening dose beside the morning one is what it was planned for); a named one only by a dose
+  // in the last few minutes (a second capsule that evening is a real dose, the same tag twice is not).
   const since = tap.compound ? clockMinus(time, REPEAT_GUARD_MINUTES) : ''
   for (const dose of targets) {
-    await db.prepare(APPEND_DOSE_SQL).bind(date, JSON.stringify(doseEntry(dose, time)), dose.compound, since).run()
+    await db.prepare(APPEND_DOSE_SQL).bind(date, JSON.stringify(doseEntry(dose, time)), dose.compound, since, tap.compound ? 1 : dose.taken + 1).run()
   }
   const after = dosesOf((await db.prepare('SELECT peptides FROM journal_entries WHERE date = ?1').bind(date).first<{ peptides: string }>())?.peptides)
 
@@ -106,14 +107,18 @@ export async function logDoseTap(event: H3Event, tap: DoseTap): Promise<DoseTapR
     })
   }
 
+  // The day as the tap left it: the morning dose in, the evening one is what is "later" now.
+  const planAfter = plan && written.length
+    ? duePlan({ rules, entries: [...entries.filter(e => e.date !== date), { date, peptides: after }], date, time })
+    : plan
   const message = plan
-    ? dueTapMessage(written, plan, dayWord)
+    ? dueTapMessage(written, plan, dayWord, planAfter!)
     : oneDoseMessage(targets[0]!, written.length > 0, after.findLast(p => p.compound === targets[0]!.compound && (p.time ?? '') >= since)?.time)
   return {
     date,
     time,
     appended: written.map(d => doseEntry(d, time)),
-    later: plan ? plan.due.filter(d => !d.now) : [],
+    later: planAfter ? planAfter.due.filter(d => !d.now) : [],
     peptides: after,
     message
   }

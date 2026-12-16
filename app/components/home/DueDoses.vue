@@ -76,16 +76,23 @@ const rows = computed(() => ([
   { key: 'usual' as RowKey, label: 'USUAL', title: 'Not on the schedule, logged most days', doses: props.plan.usual }
 ]).filter(r => r.doses.length))
 
-/** "+ HGH 2.5 IU · R glute" — and the usual time on a dose that is waiting for it. */
+/** "+ HGH 2.5 IU · R glute" — which dose of the day for a compound taken more than once ("2/2"),
+ * and the usual time on a dose that is waiting for it. */
 function chipOf(d: DueDose, row: RowKey): string {
-  return [`+ ${dueDoseLabel(d)}`, isInjectedSite(d.site) ? shortSite(d.site) : '', row === 'later' && d.usualTime ? `~${d.usualTime}` : ''].filter(Boolean).join(' · ')
+  return [
+    `+ ${dueDoseLabel(d)}`,
+    isInjectedSite(d.site) ? shortSite(d.site) : '',
+    d.slots > 1 ? `${d.slot + 1}/${d.slots}` : '',
+    row === 'later' && d.usualTime ? `~${d.usualTime}` : ''
+  ].filter(Boolean).join(' · ')
 }
 
 function titleOf(d: DueDose): string {
   return [
     `Log ${dueDoseLabel(d, false)} now`,
     d.site ? formatSite(d.site) : '',
-    d.amountFrom === 'schedule' ? 'amount from the schedule' : 'amount from the last dose',
+    d.slots > 1 ? `dose ${d.slot + 1} of ${d.slots} today` : '',
+    d.amountFrom === 'schedule' ? `amount from the schedule${d.slots > 1 ? `, split over ${d.slots} doses` : ''}` : 'amount from the last dose',
     d.usualTime ? `usually ~${d.usualTime}` : ''
   ].filter(Boolean).join(' · ')
 }

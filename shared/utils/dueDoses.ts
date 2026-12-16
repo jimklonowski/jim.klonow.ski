@@ -20,6 +20,12 @@
 // A compound logged most days without a rule (a standing med that is logged anyway) is offered
 // as "usual": one tap each, never part of "everything due", because the schedule did not ask.
 //
+// HOW MANY A DAY. The schedule says how much a day (isotretinoin "80 mg"), not in how many doses.
+// That too is read from the compound's own log (doseSlots): taken twice on most of its last
+// SPLIT_DAYS logged days, it is two doses a day, each with its own usual time, and the schedule's
+// amount is split between them (slotAmount). The day holding the morning dose leaves the evening
+// one due — "later" until its time — instead of reading the compound as done.
+//
 // Pure; tests/dueDoses.test.mjs. Relative imports carry an explicit .ts (Node's type stripping).
 import { shiftDays } from './dates.ts'
 import { COMPOUND_SHORT } from './drawTimingView.ts'
@@ -83,6 +89,10 @@ export function labelAmount(label: string | null | undefined): { dose: number, u
 /** How many of a compound's logged days the usual time is read from, and the fewest that make one. */
 export const USUAL_TIME_DAYS = 14
 export const USUAL_TIME_MIN_DAYS = 3
+/** Doses a day: the lower median count over this many of the compound's last logged days. */
+export const SPLIT_DAYS = 7
+/** Doses of one compound this close together are one dose (two capsules logged as two rows). */
+export const SLOT_GAP_MINUTES = 60
 /** A compound is due "now" from this long before its usual time; earlier it waits as "later". */
 export const DUE_LEAD_MINUTES = 120
 /** "Usual": logged on this many of the HABIT_WINDOW_DAYS days before the day, with no rule. */
@@ -106,16 +116,79 @@ export function clockMinus(time: string, minutes: number): string {
  * Null with fewer than USUAL_TIME_MIN_DAYS timed days — too little to hold a dose back on.
  */
 export function usualDoseTime(entries: readonly DoseDay[], compound: string, date: string): string | null {
-  const firsts: number[] = []
-  for (let i = entries.length - 1; i >= 0 && firsts.length < USUAL_TIME_DAYS; i--) {
+  return slotTime(entries, compound, date, 0)
+}
+
+const lowerMedian = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)]!
+
+/**
+ * One day's doses of a compound, one per dose actually taken: timed rows in time order, a row
+ * within SLOT_GAP_MINUTES of the one before it folded into it (each slot keeps its first row), then
+ * the untimed rows, each a dose of its own. The day's count of doses is the length.
+ */
+export function takenDoses(peptides: readonly PeptideEntry[] | null | undefined, compound: string): PeptideEntry[] {
+  const rows = (peptides ?? []).filter(p => p.compound === compound)
+  const timed = rows.filter(p => CLOCK.test(p.time ?? '')).sort((a, b) => minutesOf(a.time) - minutesOf(b.time))
+  const out: PeptideEntry[] = []
+  let lastAt = -Infinity
+  for (const p of timed) {
+    const at = minutesOf(p.time)
+    if (at - lastAt >= SLOT_GAP_MINUTES) out.push(p)
+    lastAt = at
+  }
+  return [...out, ...rows.filter(p => !CLOCK.test(p.time ?? ''))]
+}
+
+/**
+ * The usual time of a compound's `slot`-th dose of the day (0 = the first): the median over its
+ * last USUAL_TIME_DAYS days before `date` that held that many doses (the lower of the two middle
+ * ones, so it is a time that happened). Null with fewer than USUAL_TIME_MIN_DAYS such days.
+ */
+export function slotTime(entries: readonly DoseDay[], compound: string, date: string, slot: number): string | null {
+  const times: number[] = []
+  for (let i = entries.length - 1; i >= 0 && times.length < USUAL_TIME_DAYS; i--) {
     const e = entries[i]!
     if (e.date >= date) continue
-    const times = (e.peptides ?? []).filter(p => p.compound === compound && CLOCK.test(p.time ?? '')).map(p => minutesOf(p.time))
-    if (times.length) firsts.push(Math.min(...times))
+    const timed = takenDoses(e.peptides, compound).filter(p => CLOCK.test(p.time ?? ''))
+    if (timed.length > slot) times.push(minutesOf(timed[slot]!.time))
   }
-  if (firsts.length < USUAL_TIME_MIN_DAYS) return null
-  firsts.sort((a, b) => a - b)
-  return clockOf(firsts[Math.floor((firsts.length - 1) / 2)]!)
+  return times.length < USUAL_TIME_MIN_DAYS ? null : clockOf(lowerMedian(times))
+}
+
+/**
+ * How many doses a day the compound is taken in: the lower median count over its last SPLIT_DAYS
+ * logged days before `date` — twice on most of them is two. 1 for a compound with no history.
+ */
+export function dosesPerDay(entries: readonly DoseDay[], compound: string, date: string): number {
+  const counts: number[] = []
+  for (let i = entries.length - 1; i >= 0 && counts.length < SPLIT_DAYS; i--) {
+    const e = entries[i]!
+    if (e.date >= date) continue
+    const n = takenDoses(e.peptides, compound).length
+    if (n) counts.push(n)
+  }
+  return counts.length ? Math.max(1, lowerMedian(counts)) : 1
+}
+
+/** The `slot`-th dose of the compound on the last day before `date` that held that many. */
+function lastSlotDose(entries: readonly DoseDay[], compound: string, date: string, slot: number): PeptideEntry | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!
+    if (e.date >= date) continue
+    const doses = takenDoses(e.peptides, compound)
+    if (doses.length > slot && doses[slot]!.dose > 0 && doses[slot]!.unit) return doses[slot]!
+  }
+  return null
+}
+
+/**
+ * One of `slots` doses of a schedule amount. The schedule's label is the day's amount — the
+ * course plan's "80 mg" is 80 mg a day — so each dose is that over the number of doses; unless
+ * the doses already logged are the label's amount, which makes the label a per-dose figure.
+ */
+export function slotAmount(label: { dose: number, unit: DoseUnit }, slots: number, lastOfSlot: Pick<PeptideEntry, 'dose' | 'unit'> | null): { dose: number, unit: DoseUnit } {
+  if (slots <= 1 || (lastOfSlot && lastOfSlot.unit === label.unit && lastOfSlot.dose === label.dose)) return label
+  return { dose: Math.round((label.dose / slots) * 1000) / 1000, unit: label.unit }
 }
 
 export interface DueDose {
@@ -128,9 +201,15 @@ export interface DueDose {
   amountFrom: 'schedule' | 'last'
   /** The schedule calls for it on the day (false = a "usual" one, logged most days without a rule). */
   scheduled: boolean
+  /** The usual time of this dose of the day (the evening one's, for the second of two). */
   usualTime: string | null
   /** Due now, as against later in the day (see DUE_LEAD_MINUTES). Always true without a clock. */
   now: boolean
+  /** Which dose of the day this is, from 0, and how many a day the compound is taken in (dosesPerDay). */
+  slot: number
+  slots: number
+  /** Rows of the compound the day held when this was read: a due tap writes only if that is still so. */
+  taken: number
 }
 
 export interface DuePlan {
@@ -147,18 +226,26 @@ export interface DuePlan {
 export const EMPTY_DUE_PLAN: DuePlan = { due: [], usual: [], logged: [], noAmount: [] }
 
 /**
- * What one dose of `compound` on `date` would be. `rule` is the rule in force for it, when it
- * has one; `time` the clock to read "now" against (null: a past day, or a form that shows its
- * rows before saving — everything is "now").
+ * What the next dose of `compound` on `date` would be: the first of the day, or for a compound
+ * taken more than once a day the next one the day does not hold yet (`entries` include `date`).
+ * `rule` is the rule in force for it, when it has one; `time` the clock to read "now" against
+ * (null: a past day, or a form that shows its rows before saving — everything is "now"). `slot`
+ * asks for one dose of the day in particular (a back-filled day's evening dose).
  */
-export function dueDoseFor(entries: readonly DoseDay[], compound: string, date: string, rule: ProtocolRule | null, time?: string | null): DueDose | null {
+export function dueDoseFor(entries: readonly DoseDay[], compound: string, date: string, rule: ProtocolRule | null, time?: string | null, slot?: number): DueDose | null {
   const last = doseDefaults(entries, compound, date)
+  const dayRows = entries.find(e => e.date === date)?.peptides ?? []
+  const taken = dayRows.filter(p => p.compound === compound).length
+  const slots = dosesPerDay(entries, compound, date)
+  const which = slot ?? Math.min(takenDoses(dayRows, compound).length, slots - 1)
+  const ofSlot = slots > 1 ? lastSlotDose(entries, compound, date, which) : null
   const label = rule ? labelAmount(doseLabelOn(rule, date)) : null
-  const amount = label ?? (last && last.dose > 0 ? { dose: last.dose, unit: last.unit } : null)
+  const fallback = ofSlot ?? (last && last.dose > 0 ? last : null)
+  const amount = label ? slotAmount(label, slots, ofSlot) : fallback ? { dose: fallback.dose, unit: fallback.unit } : null
   if (!amount) return null
-  const usualTime = usualDoseTime(entries, compound, date)
+  const usualTime = slotTime(entries, compound, date, which)
   const now = !time || !CLOCK.test(time) || usualTime == null || minutesOf(time) >= minutesOf(usualTime) - DUE_LEAD_MINUTES
-  return { compound, dose: amount.dose, unit: amount.unit, site: last?.site ?? '', amountFrom: label ? 'schedule' : 'last', scheduled: rule != null, usualTime, now }
+  return { compound, dose: amount.dose, unit: amount.unit, site: last?.site ?? '', amountFrom: label ? 'schedule' : 'last', scheduled: rule != null, usualTime, now, slot: which, slots, taken }
 }
 
 export interface DuePlanInputs {
@@ -168,22 +255,40 @@ export interface DuePlanInputs {
   entries: readonly DoseDay[]
   date: string
   time?: string | null
+  /**
+   * Every dose of the day not held yet, rather than the next one of each compound: a back-filled
+   * day gets its morning and its evening dose. Without it a compound is in `due` at most once —
+   * one chip, whose tap logs the next dose.
+   */
+  everySlot?: boolean
 }
 
 export function duePlan(i: DuePlanInputs): DuePlan {
-  const held = new Set((i.entries.find(e => e.date === i.date)?.peptides ?? []).map(p => p.compound).filter(Boolean))
+  const dayRows = i.entries.find(e => e.date === i.date)?.peptides ?? []
+  /** Taken all its doses of the day (one, for a compound taken once a day). */
+  const done = (compound: string) => {
+    const n = takenDoses(dayRows, compound).length
+    return n > 0 && n >= dosesPerDay(i.entries, compound, i.date)
+  }
   const plan: DuePlan = { due: [], usual: [], logged: [], noAmount: [] }
   const seen = new Set<string>()
   for (const rule of scheduledFor(i.date, i.rules)) {
     if (seen.has(rule.compound)) continue
     seen.add(rule.compound)
-    if (held.has(rule.compound)) {
+    if (done(rule.compound)) {
       plan.logged.push(rule.compound)
       continue
     }
     const dose = dueDoseFor(i.entries, rule.compound, i.date, rule, i.time)
-    if (dose) plan.due.push(dose)
-    else plan.noAmount.push(rule.compound)
+    if (!dose) {
+      plan.noAmount.push(rule.compound)
+      continue
+    }
+    plan.due.push(dose)
+    for (let s = dose.slot + 1; i.everySlot && s < dose.slots; s++) {
+      const next = dueDoseFor(i.entries, rule.compound, i.date, rule, i.time, s)
+      if (next) plan.due.push(next)
+    }
   }
 
   // "Usual": no rule in force on the day (a compound that has one and is simply not due today is
@@ -196,7 +301,7 @@ export function duePlan(i: DuePlanInputs): DuePlan {
     for (const compound of new Set((e.peptides ?? []).map(p => p.compound).filter(Boolean))) days.set(compound, (days.get(compound) ?? 0) + 1)
   }
   for (const [compound, n] of days) {
-    if (n < HABIT_MIN_DAYS || ruled.has(compound) || held.has(compound)) continue
+    if (n < HABIT_MIN_DAYS || ruled.has(compound) || done(compound)) continue
     const dose = dueDoseFor(i.entries, compound, i.date, null, i.time)
     if (dose) plan.usual.push(dose)
   }
@@ -223,17 +328,18 @@ export function doseEntry(dose: DueDose, time: string): PeptideEntry {
 }
 
 /**
- * The append: one dose onto the day's `peptides`, unless the day already holds that compound at
- * or after `?4`. In one statement, so two taps cannot both read "not logged" and both write.
- * Binds: ?1 date, ?2 the entry JSON, ?3 its compound, ?4 the earliest time that counts as
- * "already logged" — '' for a due tap (any dose of it on the day), the tap's time less
- * REPEAT_GUARD_MINUTES for a tap naming the compound (a second capsule later in the day is
- * logged; the same tag read twice is not).
+ * The append: one dose onto the day's `peptides`, unless the day already holds `?5` doses of that
+ * compound at or after `?4`. In one statement, so two taps cannot both read "not logged" and both
+ * write. Binds: ?1 date, ?2 the entry JSON, ?3 its compound, ?4 the earliest time that counts —
+ * '' for a due tap, the tap's time less REPEAT_GUARD_MINUTES for a tap naming the compound (a
+ * second capsule later in the day is logged; the same tag read twice is not) —, ?5 how many such
+ * rows stop it: for a due tap one more than the rows it was planned against (DueDose.taken), so
+ * the evening dose goes in beside the morning one but a doubled tap does not; 1 for a named tap.
  */
 export const APPEND_DOSE_SQL = `
   INSERT INTO journal_entries (date, peptides) VALUES (?1, json_array(json(?2)))
   ON CONFLICT(date) DO UPDATE SET peptides = CASE
-    WHEN EXISTS (SELECT 1 FROM json_each(journal_entries.peptides) WHERE json_extract(value, '$.compound') = ?3 AND IFNULL(json_extract(value, '$.time'), '') >= ?4)
+    WHEN (SELECT COUNT(*) FROM json_each(journal_entries.peptides) WHERE json_extract(value, '$.compound') = ?3 AND IFNULL(json_extract(value, '$.time'), '') >= ?4) >= ?5
       THEN journal_entries.peptides
     ELSE json_insert(journal_entries.peptides, '$[#]', json(?2))
   END
@@ -252,14 +358,15 @@ const listOf = (doses: readonly DueDose[]) => doses.map(d => dueDoseLabel(d)).jo
 
 /**
  * The one line a due tap answers with. `appended` is what the tap wrote; `plan` is the day as it
- * stood before it. "Logged HGH 2.5 IU, T 75 mg. Later today: Isotretinoin 40 mg (usually ~20:00)."
+ * stood before it, `after` as it stands now (the morning dose logged, the evening one is later).
+ * "Logged HGH 2.5 IU, T 75 mg. Later today: Isotretinoin 40 mg (usually ~20:00)."
  */
-export function dueTapMessage(appended: readonly DueDose[], plan: DuePlan, dayWord = 'today'): string {
-  const later = plan.due.filter(d => !d.now)
+export function dueTapMessage(appended: readonly DueDose[], plan: DuePlan, dayWord = 'today', after: DuePlan = plan): string {
+  const later = after.due.filter(d => !d.now)
   let head: string
   if (appended.length) head = `Logged ${listOf(appended)}.`
   else if (!plan.due.length && !plan.noAmount.length) head = plan.logged.length ? `Everything due ${dayWord} is already logged.` : `Nothing is due ${dayWord}.`
-  else if (plan.due.length && later.length === plan.due.length) head = 'Nothing is due yet.'
+  else if (plan.due.length && plan.due.every(d => !d.now)) head = 'Nothing is due yet.'
   else if (plan.due.some(d => d.now)) head = 'Already logged.'
   else head = 'Nothing could be logged.'
   const tail = [
