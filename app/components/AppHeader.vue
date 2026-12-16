@@ -1,78 +1,48 @@
 <template>
-  <header class="border-b border-line bg-bg">
-    <!-- Wraps below md: the nav drops to its own full-width row so the header can never
-         push the document wider than the viewport (which used to scroll the whole page
-         sideways on a phone and clip the status/footer bars with it). -->
-    <div class="flex flex-wrap md:flex-nowrap items-center gap-x-3 sm:gap-x-5 gap-y-1.5 px-3 sm:px-4 py-2 md:py-0 md:h-13">
-      <!-- Logo -->
-      <NuxtLink
-        to="/"
-        class="flex items-center gap-2.5 shrink-0 group"
-      >
-        <!-- The afib trace from the favicon set, in currentColor. Decorative: the site name
-             beside it is the link's accessible text. -->
-        <span class="w-6 h-6 flex items-center justify-center bg-raised border border-accent text-accent">
-          <UIcon
-            name="i-jck-logo"
-            class="size-5"
-            aria-hidden="true"
-          />
-        </span>
-        <span class="num-display text-title tracking-tight group-hover:text-accent transition-colors">jim.klonow.ski</span>
-      </NuxtLink>
+  <!-- The suite's top bar (base layer): the dots back to klonow.ski, the wordmark, the reader's
+       text size and DARK | PAPER. The section links sit in the bar itself (`nav-inline`), as
+       they did before the app joined the suite, and drop to a row of their own on a narrow
+       screen. This app's parts go in its slots. -->
+  <SuiteHeader
+    name="jim"
+    :nav="items"
+    nav-inline
+    nav-id="tour-nav"
+  >
+    <template #logo>
+      <!-- The afib trace from the favicon set, in currentColor. Decorative: the site name
+           beside it is the link's accessible text. Left off a phone, where the row has no room. -->
+      <span class="hidden size-6 shrink-0 items-center justify-center border border-accent bg-raised text-accent sm:flex">
+        <UIcon
+          name="i-jck-logo"
+          class="size-5"
+          aria-hidden="true"
+        />
+      </span>
+    </template>
 
-      <!-- Command bar -->
-      <button
-        type="button"
-        class="hidden md:flex flex-1 items-center gap-2 h-8 px-3 bg-raised border border-line-input text-left cursor-text min-w-0 hover:border-line-accent transition-colors"
-        aria-label="Open command palette"
-        @click="paletteOpen = true"
-      >
-        <span class="text-accent text-small">❯</span>
-        <span class="text-muted text-small truncate">jump to a marker, day, or compound…</span>
-        <span class="w-1.75 h-3.5 bg-accent shrink-0 animate-[tui-blink_1.1s_step-end_infinite]" />
-        <span class="ml-auto shrink-0 text-micro text-faint border border-line-input px-1.5 py-px">⌘K</span>
-      </button>
+    <!-- Command bar: the field in the middle of the bar, and the whole second row on a phone. -->
+    <button
+      type="button"
+      class="flex h-10 w-full min-w-0 cursor-text items-center gap-2 border border-line-input bg-raised px-3 text-left transition-colors hover:border-line-accent"
+      aria-label="Open command palette"
+      @click="paletteOpen = true"
+    >
+      <span class="text-small text-accent">❯</span>
+      <span class="truncate text-small text-muted">jump to a marker, day, or compound…</span>
+      <span class="h-3.5 w-1.75 shrink-0 animate-[tui-blink_1.1s_step-end_infinite] bg-accent" />
+      <span class="ml-auto shrink-0 border border-line-input px-1.5 py-px text-micro text-faint">⌘K</span>
+    </button>
 
-      <!-- Mobile palette trigger -->
-      <button
-        type="button"
-        class="md:hidden ml-auto text-micro text-faint border border-line-input px-2 py-1.5"
-        aria-label="Open command palette"
-        @click="paletteOpen = true"
-      >
-        ⌘K
-      </button>
-
-      <!-- Display preset. Sits beside ⌘K on the logo row on mobile; from md up `order` moves it
-           past the nav, next to the session dot. -->
-      <DisplayPicker class="md:order-1" />
-
-      <!-- Nav: own row under the logo on mobile (`order-last` keeps the session dot up on
-           the logo row), inline in the bar from md up. -->
-      <nav
-        id="tour-nav"
-        class="max-md:order-last w-full md:w-auto md:shrink-0 flex items-center gap-1 overflow-x-auto"
-      >
-        <NuxtLink
-          v-for="item in items"
-          :key="item.to"
-          :to="item.to"
-          class="shrink-0 px-2.5 py-1.5 text-meta font-medium tracking-[0.08em] uppercase whitespace-nowrap border transition-colors"
-          :class="isActive(item) ? 'bg-nav-active text-accent border-line-accent' : 'text-nav-idle border-transparent hover:text-accent'"
-        >
-          {{ item.label }}
-        </NuxtLink>
-      </nav>
-
+    <template #actions>
       <!-- Session dot -->
       <span
-        class="w-1.75 h-1.75 rounded-full shrink-0 md:order-2"
+        class="mx-1 size-1.75 shrink-0 rounded-full"
         :class="role ? 'bg-accent glow-dot' : 'bg-line-accent'"
         :title="role ? `${role} session` : 'no session'"
       />
-    </div>
-  </header>
+    </template>
+  </SuiteHeader>
 </template>
 
 <script setup lang="ts">
@@ -80,7 +50,6 @@ import type { JournalEntry, SodaEntry, WaterEntry } from '~/data/journal'
 import { useQuickLogOutbox, type PendingTap } from '~/composables/useQuickLogOutbox'
 import { patchJournalDay } from '~/utils/journalPatch'
 
-const route = useRoute()
 const { role, isOwner } = await useAuth()
 const paletteOpen = useState('command-palette-open', () => false)
 
@@ -150,13 +119,6 @@ const items = computed(() => [
   ...(isOwner.value ? [{ label: 'Ask', to: '/ask' }] : [])
 ])
 
-// Longest-match wins so /labs/dexa lights DEXA (not LABS). An item's `match` prefix stands in
-// for its `to` so TOOLS lights on sibling pages of the calculator it links to.
-function isActive(item: { to: string }) {
-  const path = route.path.replace(/\/+$/, '') || '/'
-  const base = (i: { to: string, match?: string }) => i.match ?? i.to
-  const matches = items.value.filter(i => path === base(i) || (base(i) !== '/' && path.startsWith(base(i) + '/')))
-  const best = matches.sort((a, b) => base(b).length - base(a).length)[0]
-  return best?.to === item.to
-}
+// Which link is lit is SuiteHeader's to work out: the longest match wins, so /labs/dexa lights
+// DEXA (not LABS), and an item's `match` prefix stands in for its `to`.
 </script>

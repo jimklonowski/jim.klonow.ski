@@ -1,187 +1,35 @@
+/* Every suite app's stylesheet starts with these three lines, in this order: the theme's tokens
+   are Tailwind `@theme` declarations, and those only make utilities in the stylesheet that
+   imports Tailwind. The terminal theme (color tokens per accent and mode, the type ramp and the
+   reader's size, .tui-label / .tui-btn / .tui-row-action / .num-display / .glow-dot, the `tap`
+   and `tap-actions` utilities, the touch and print rules) is the base layer's:
+   node_modules/@klonowski/base/app/assets/css/theme.css. It began as this file. What is only the
+   health app's goes below. */
 @import "tailwindcss";
 @import "@nuxt/ui";
-/* The other display presets: one `html[data-theme]` block each, redefining the tokens below.
-   Generated from shared/utils/themePresets.ts (`pnpm theme:css`), never edited by hand. */
-@import "./themes.css";
+@import "@klonowski/base/theme.css";
 
-/* ── Phosphor Terminal design tokens ─────────────────────────────────────────
-   Dark terminal system: near-black green-tinted surfaces, phosphor-green
-   accent, monospace everywhere, no rounded corners. See
-   design_handoff_phosphor_terminal/README.md "Design Tokens".
-
-   These are the DEFAULT preset. shared/utils/themePresets.ts holds a copy as data (tests pin the
-   two equal) and derives the other presets from it; useTheme() puts the pick on <html data-theme>.
-   Keep every color a token — a literal anywhere else is a color the themes can't reach. */
+/* ── The health app's own tokens ──────────────────────────────────────────────
+   Series identities: the same in every mode, so a line keeps its colour when the page changes.
+   Keep every color a token — a literal anywhere else is a color the theme can't reach. */
 @theme static {
-  /* JetBrains Mono is the base face; Departure Mono is display/numbers only. The FONT presets
-     (shared/utils/displayFonts.ts, via themes.css) override the first three per html[data-font];
-     --font-display is never overridden. */
-  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
-  --font-sans: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
-  --font-serif: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
-  --font-display: 'Departure Mono', 'JetBrains Mono', monospace;
-}
-
-/* Type ramp. Every font size on the site is one of these (`text-label` etc. — Tailwind makes the
-   utilities from the --text-* namespace), each a multiple of --type-scale, the SIZE setting in the
-   DISPLAY picker (shared/utils/displayScale.ts; `:root` below holds the default 1). The reading
-   ramp scales 1:1; the display figures, which sit in nowrap tiles and fixed columns, at half rate
-   through --type-scale-display. The 0.5px steps are deliberate: the 3px band from label to prose
-   is where this design lives. 11.5px was folded into `small` 2026-10-19.
-
-   `inline` matters: the utilities carry the calc() itself, so var(--type-scale) resolves on the
-   element that uses it. Declared on :root alone, each token would be computed there once and
-   inherited as a finished value, and nothing could opt out — the DISPLAY picker pins its own
-   --type-scale to 1 so that previewing a size doesn't re-flow the rows under the pointer. */
-@theme static inline {
-  --text-nano: calc(9.5px * var(--type-scale));
-  --text-micro: calc(10px * var(--type-scale));
-  --text-label: calc(10.5px * var(--type-scale));
-  --text-meta: calc(11px * var(--type-scale));
-  --text-small: calc(12px * var(--type-scale));
-  --text-row: calc(12.5px * var(--type-scale));
-  --text-prose: calc(13px * var(--type-scale));
-  /* Display figures (num-display numbers, headings). */
-  --text-title: calc(15px * var(--type-scale-display));
-  --text-stat: calc(17px * var(--type-scale-display));
-  --text-head: calc(19px * var(--type-scale-display));
-  --text-figure: calc(22px * var(--type-scale-display));
-  --text-hero: calc(24px * var(--type-scale-display));
-  --text-tile: calc(26px * var(--type-scale-display));
-  --text-display: calc(28px * var(--type-scale-display));
-  --text-big: calc(32px * var(--type-scale-display));
-  --text-giant: calc(44px * var(--type-scale-display));
-}
-
-@theme static {
-  /* Surfaces */
-  --color-bg: #070a09;
-  --color-raised: #0d1310;
-  --color-inset: #0a0f0c;
-  --color-status: #090d0b;
-  --color-nav-active: #12211a;
-  /* Row hover on clickable list rows (the entries ledger, stat tiles, marker cards). */
-  --color-row-hover: #101a15;
-
-  /* Borders */
-  --color-line: #1a2620;
-  --color-line-soft: #16211b;
-  --color-line-accent: #24382f;
-  --color-line-input: #1e2d26;
-  /* Form-field border. Brighter than the panel borders on purpose: an input has to read as
-     an input on a near-black page, where --color-line-accent alone all but vanishes. */
-  --color-line-field: #33503f;
-  /* Hairline between rows inside a list, dimmer than --color-line-soft so rows don't box. */
-  --color-line-row: #10160f;
-
-  /* Status colors */
-  --color-accent: #2ce8a4;
-  --color-accent-hover: #7df0c9;
-  /* Accent-tinted fills: the .tui-btn-accent face and its hover. */
-  --color-accent-bg: #0f2418;
-  --color-accent-bg-hover: #173125;
-  --color-warn: #e8b34b;
-  --color-danger: #e86a5e;
-  /* Between warn and danger: the workout HR over 150 bpm, the sleep chart's awake time. */
-  --color-ember: #e8834b;
-  /* A value with no reference range to judge it by; also chart axis labels. */
-  --color-mark: #5d7a6d;
-
-  /* Range bands. `band` is the range to be inside: a reference range, or the optimal target
-     when a marker has one (also the DEXA band and logged-day cells). When an optimal target
-     nests inside the reference range, the wider reference band dims to `band-outer`. */
-  --color-band: #1e3a2e;
-  --color-band-outer: #152b21;
-
-  /* Text ramp (muted/dimmed also flow through the --ui-text-* overrides below).
-     The bottom of the ramp was raised 2026-09-22 for contrast against --color-bg: `faint` carries
-     real content (every .tui-label section header, at 10.5px) and sat at 3.1:1, under the 4.5:1
-     AA floor for body text. It now clears it, and `ghost` inherits the old `faint` value since it
-     is only ever rules, separators and disabled text — never words (tests/drift.test.mjs
-     fails on a sentence set in it; the footer, the status line and the disclaimers were, until
-     audit #44 item 57). Previous values, to revert the look:
-     faint #4a6357 (3.1:1), ghost #3f5449 (2.4:1). */
-  --color-hi: #e6f2ec;
-  --color-body: #c7d4cd;
-  --color-dim: #a7bcb0;
-  /* Between dim and faint: Nuxt UI's `text-muted`, the label/secondary colour on its form
-     controls. Raised from #5d7a6d (4.2:1) since it reads at 10.5–12px, under the AA floor. */
-  --color-muted: #7a9688;
-  --color-faint: #62806f;
-  --color-ghost: #4a6357;
-  /* Idle nav links: between faint and dim, so the active link's accent carries the row. */
-  --color-nav-idle: #6b8578;
-
-  /* The sprite's darkest and lightest inks (TICKER's pupils and glints, the canvas games via
-     app/utils/tickerPalette.ts). The page and the text colour here; the other way round on PAPER
-     (themePresets.ts derive()) — spelled as `bg`/`hi` the pupils vanished on a light page. */
-  --color-pupil: #070a09;
-  --color-glint: #e6f2ec;
-
-  /* Misc series colors from the handoff */
+  /* Misc series colors from the handoff. */
   --color-indigo-dot: #8593ea;
   /* The fourth series colour (REM sleep stage, cycling in the workout mix). */
   --color-cyan-dot: #38b6d9;
   --color-soda: #7a2e35;
-  /* The water tracker's bars — a series identity like soda, so it stays put across presets. */
+  /* The water tracker's bars — a series identity like soda. */
   --color-water: #3f88c5;
-
-  /* Phosphor scale so Nuxt UI's `primary` alias resolves to the accent */
-  --color-phosphor-50: #eafff7;
-  --color-phosphor-100: #c8ffe9;
-  --color-phosphor-200: #9bf8d8;
-  --color-phosphor-300: #7df0c9;
-  --color-phosphor-400: #2ce8a4;
-  --color-phosphor-500: #1fce8f;
-  --color-phosphor-600: #17a674;
-  --color-phosphor-700: #147f5b;
-  --color-phosphor-800: #135f46;
-  --color-phosphor-900: #114d3a;
-  --color-phosphor-950: #062a1f;
-
-  /* The page's widest container (--ui-container below). */
-  --container-12xl: 120rem;
 }
 
-/* Nuxt UI semantic tokens → the palette tokens. Every preset is dark, so the same map applies in
-   both modes (color-mode preference defaults to dark) and a preset swap flows through the vars. */
+/* The pages here run the full width of the window, so the suite's bars (header, status line,
+   footer) do too: the layer's 120rem cap would center them over wider content on a big screen.
+   The selector is the layer's own, so this later copy is the one that holds. */
+:root, .dark, [data-accent] {
+  --ui-container: 100%;
+}
+
 :root, .dark {
-  --ui-container: var(--container-12xl);
-  --ui-radius: 0px;
-
-  /* The SIZE setting: themes.css redefines --type-scale per html[data-scale]; the display
-     figures follow at half the rate (XL = 1.25 body → 1.125 figures). */
-  --type-scale: 1;
-  --type-scale-display: calc(1 + (var(--type-scale) - 1) * 0.5);
-
-  /* Floating panels (chart tooltips): a glow on the dark presets; PAPER redefines it as a drop
-     shadow in themes.css. Used as `shadow-(--panel-shadow)`. */
-  --panel-shadow: 0 0 12px rgba(0, 0, 0, 0.5);
-
-  --ui-bg: var(--color-bg);
-  --ui-bg-muted: var(--color-inset);
-  --ui-bg-elevated: var(--color-raised);
-  --ui-bg-accented: var(--color-nav-active);
-  --ui-bg-inverted: var(--color-hi);
-
-  --ui-text-dimmed: var(--color-faint);
-  --ui-text-muted: var(--color-muted);
-  --ui-text-toned: var(--color-dim);
-  --ui-text: var(--color-body);
-  --ui-text-highlighted: var(--color-hi);
-  --ui-text-inverted: var(--color-bg);
-
-  --ui-border: var(--color-line);
-  --ui-border-muted: var(--color-line-soft);
-  /* Nuxt UI form controls ring on `accented` — point it at the brighter field border. */
-  --ui-border-accented: var(--color-line-field);
-  --ui-border-inverted: var(--color-hi);
-
-  --ui-primary: var(--color-accent);
-  --ui-success: var(--color-accent);
-  --ui-warning: var(--color-warn);
-  --ui-error: var(--color-danger);
-
   /* Nuxt UI's Chart paints unnamed series from these, in order — the site's series palette
      (accent first, then the indigo and cyan that keep a second and third line apart). */
   --ui-chart-1: var(--color-accent);
@@ -189,94 +37,12 @@
   --ui-chart-3: var(--color-warn);
   --ui-chart-4: var(--color-danger);
   --ui-chart-5: var(--color-ember);
-  --ui-chart-6: #38b6d9;
+  --ui-chart-6: var(--color-cyan-dot);
   /* The focused column behind a bar group (was echarts' axis-pointer shadow at the same alpha). */
   --ts-chart-focus-fill: color-mix(in srgb, var(--color-accent) 6%, transparent);
 }
 
-@layer base {
-  /* No rounded corners anywhere — tiny status dots opt back in via `rounded-full`. */
-  *, ::before, ::after {
-    border-radius: 0;
-  }
-
-  html {
-    background-color: var(--color-bg);
-  }
-
-  body {
-    background-color: var(--color-bg);
-    color: var(--color-body);
-    font-family: var(--font-mono);
-    font-size: var(--text-prose);
-    line-height: 1.7;
-  }
-
-  ::selection {
-    background: var(--color-accent);
-    color: var(--color-bg);
-  }
-
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-line-accent) transparent;
-  }
-}
-
 @layer components {
-  /* TUI section header text: ┌ LABEL ───── (box-drawing fill drawn by TuiHeader.vue) */
-  .tui-label {
-    /* The calc rather than var(--text-label), so the size resolves on the element (see the
-       type ramp's `inline` note); held equal to the token by tests/theme.test.mjs. */
-    font-size: calc(10.5px * var(--type-scale));
-    font-weight: 500;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--color-faint);
-  }
-
-  /* Row actions (edit / delete) that fade in when the row is hovered. A touch screen has no
-     hover, so `opacity-0 group-hover:opacity-100` left them permanently invisible on a phone —
-     the controls were there, just unreachable. Hide them only where hover actually exists, and
-     always show one that has keyboard focus. */
-  .tui-row-action {
-    transition: opacity 150ms;
-  }
-
-  @media (hover: hover) {
-    .tui-row-action {
-      opacity: 0;
-    }
-
-    .group:hover .tui-row-action,
-    .tui-row-action:focus-visible {
-      opacity: 1;
-    }
-  }
-
-  /* Terminal buttons */
-  .tui-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: calc(10.5px * var(--type-scale));
-    font-weight: 500;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    padding: 7px 12px;
-    border: 1px solid var(--color-line-input);
-    color: var(--color-dim);
-    background: var(--color-raised);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: color 0.1s, border-color 0.1s, background-color 0.1s;
-    /* Touch: a long press must not select the label or pop the copy/lookup callout, and a quick
-       double tap must not zoom the page — buttons that repeat while held depend on both. */
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-touch-callout: none;
-    touch-action: manipulation;
-  }
   /* A chart is scrubbed with a finger: dragging along the line must move the tooltip, not start
      a text selection or the copy/look-up callout (the tooltip lives inside the chart's root, so
      it is covered too). pan-y leaves vertical page scrolling to the browser and hands horizontal
@@ -287,18 +53,7 @@
     -webkit-touch-callout: none;
     touch-action: pan-y;
   }
-  .tui-btn:hover {
-    border-color: var(--color-line-accent);
-    color: var(--color-accent);
-  }
-  .tui-btn-accent {
-    border-color: var(--color-line-accent);
-    color: var(--color-accent);
-    background: var(--color-accent-bg);
-  }
-  .tui-btn-accent:hover {
-    background: var(--color-accent-bg-hover);
-  }
+
   /* A weekday chip (WeekdayPicker, the cycle form's compound rows), its state read off
      aria-pressed so the two cannot drift. ON is a filled block; OFF is an empty box with the
      letter struck through. Both used to be an outline, told apart only by the outline's colour,
@@ -332,23 +87,6 @@
     background: var(--color-accent-hover);
   }
 
-  /* On a touch screen a button answers taps from at least 44px each way, drawn no bigger:
-     a pseudo-element takes them. The `tap` utility below, built in — and held back the same
-     way where a neighbour is close (`[--tap-l:0px]`). */
-  @media (pointer: coarse) {
-    .tui-btn {
-      position: relative;
-    }
-
-    .tui-btn::after {
-      content: '';
-      position: absolute;
-      top: calc(-1 * var(--tap-y, max(0px, (2.75rem - 100%) / 2)));
-      bottom: calc(-1 * var(--tap-y, max(0px, (2.75rem - 100%) / 2)));
-      left: calc(-1 * var(--tap-l, max(0px, (2.75rem - 100%) / 2)));
-      right: calc(-1 * var(--tap-r, max(0px, (2.75rem - 100%) / 2)));
-    }
-  }
 
   /* Nuxt UI's Chart (TanStack Charts). Its SVG sets sizes and opacities as presentation
      attributes, which these rules outrank: labels at the micro size (so they follow the SIZE
@@ -367,16 +105,6 @@
     stroke-opacity: 1;
   }
 
-  /* Live/status dot with phosphor glow */
-  .glow-dot {
-    box-shadow: 0 0 8px var(--color-accent);
-  }
-
-  /* Big metric values are always Departure Mono */
-  .num-display {
-    font-family: var(--font-display);
-    color: var(--color-hi);
-  }
 
   /* Model-written digest markdown: bold the numbers that matter, keep the paragraph
      rhythm tight enough for a dense column. Shared by the home digest column and the
@@ -441,75 +169,10 @@
   margin-bottom: 0;
 }
 
-/* ── Touch (audit #44 item 55) ────────────────────────────────────────────────
-   Everything here is keyed on `pointer: coarse`, so nothing changes under a mouse. */
-
-/* A field's text is never under 16px on a touch screen: iOS zooms the whole page into a focused
-   field with smaller text, and leaves it zoomed. Nuxt UI's fields are 16px on a narrow screen
-   already (`text-base sm:text-sm`), but not on a phone turned sideways (that is past `sm`), not
-   at size="sm" or "xs", and not where a call site sets a size of its own (the command palette).
-   Unlayered on purpose: it has to outrank every utility, wherever a field's size came from.
-   `1em` is the parent's size, so a field set in larger text keeps up with it. */
-@media (pointer: coarse) {
-  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='button'], [type='submit'], [type='reset'], [type='image']),
-  textarea,
-  select,
-  [contenteditable]:not([contenteditable='false']) {
-    font-size: max(16px, 1em);
-  }
-}
-
-/* `tap`: a control drawn smaller than a fingertip (a bare ✕, ▾, ‹) answers taps from a 44px
-   square centred on it, without growing — the dense layout stays as drawn. The area is a
-   pseudo-element. Where 44px would lie over a neighbouring control, the call site says how far
-   it may reach instead: `[--tap-l:0.5rem]` (left), `--tap-r` (right), `--tap-y` (above and
-   below). The rule for choosing: an area never covers a neighbour's drawn box. Not for a control
-   inside an `overflow` box tighter than the area — it would be cut off, or make the box scroll
-   (TuiHeader's label clips sideways only, for the vitals ‹ ›). tests/touch.test.mjs fails when a
-   bare-glyph button has neither this, `tap-actions` on its cluster, nor a real size. */
-@utility tap {
-  @media (pointer: coarse) {
-    &:not(.absolute, .fixed, .sticky) {
-      position: relative;
-    }
-
-    &::after {
-      content: '';
-      position: absolute;
-      top: calc(-1 * var(--tap-y, max(0px, (2.75rem - 100%) / 2)));
-      bottom: calc(-1 * var(--tap-y, max(0px, (2.75rem - 100%) / 2)));
-      left: calc(-1 * var(--tap-l, max(0px, (2.75rem - 100%) / 2)));
-      right: calc(-1 * var(--tap-r, max(0px, (2.75rem - 100%) / 2)));
-    }
-  }
-}
-
-/* `tap-actions`: on the cluster of small actions that ends a list row ("edit ✕"). Each answers
-   from half the gap around it and a little above and below (rows are stacked, so no more); the
-   last one, at the row's right edge, from the row's padding beside it as well. */
-@utility tap-actions {
-  @media (pointer: coarse) {
-    & > :is(button, a) {
-      position: relative;
-    }
-
-    & > :is(button, a)::after {
-      content: '';
-      position: absolute;
-      inset: calc(-1 * var(--tap-y, 0.3125rem)) -0.25rem;
-    }
-
-    & > :is(button, a):last-child::after {
-      right: -1rem;
-    }
-  }
-}
-
-/* Paper (audit #44 item 19). The colors are themes.css's closing `@media print` block — PAPER on a
-   white sheet, whichever preset is on screen. This is the structural half: a printed page is the
-   page's own content, so the shell around <main> (header, status line, demo banner, footer, the
-   panels) is left off, and a table row is never cut in two by a page edge. A page that prints a
-   scroll box opens it itself (`print:overflow-visible`): paper cannot scroll. */
+/* Paper. The colors and the table rules are the layer's (the paper preset on a white sheet,
+   whichever mode is on screen; a row is never cut in two), and its own bars leave themselves off
+   the sheet. This is the rest of the shell: a printed page is the page's own content, so
+   everything around <main> (the demo banner, the panels) is left off too. */
 @media print {
   [data-app-shell] {
     min-height: 0;
@@ -517,49 +180,5 @@
 
   [data-app-shell] > :not(main) {
     display: none !important;
-  }
-
-  tr {
-    break-inside: avoid;
-  }
-
-  thead {
-    display: table-header-group;
-  }
-
-  /* A page wider than an upright sheet (the draw ledger's eight columns) marks itself
-     `print-wide` and the sheet is turned. The name goes on <body>, not on the marked element: a
-     named page ends with its element, and whatever follows it in the document — nothing a reader
-     can see — then took a blank upright sheet of its own. Browsers that do not honour a page
-     size (Safari) print it upright, and the orientation is the reader's to pick in the dialog. */
-  body:has(.print-wide) {
-    page: wide;
-  }
-}
-
-@page wide {
-  size: landscape;
-}
-
-@keyframes tui-blink {
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-}
-
-/* Nothing here is motion that carries meaning — blinking carets, a pulsing streaming cursor, a
-   spinning upload glyph, bar/transition easing — so honour the OS preference and stop all of it. */
-@media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-
-  /* tui-blink's last keyframe is opacity 0, so a cancelled animation would leave the caret
-     invisible rather than steady. Matches the arbitrary-value utility (animate-[tui-blink_…]). */
-  [class*="tui-blink"],
-  .animate-pulse {
-    opacity: 1 !important;
   }
 }

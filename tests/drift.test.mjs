@@ -165,11 +165,12 @@ test('the dimmest text colour is never set on words', () => {
   assert.deepEqual(worded, [], 'use text-faint for words; text-ghost is for rules, separators and disabled glyphs')
 })
 
+// The suite's tokens are the base layer's to keep; this holds the few this app adds to them.
 test('every design token main.css declares is used somewhere', () => {
   const css = read('app/assets/css/main.css')
   const blocks = [...css.matchAll(/@theme[^{]*\{([\s\S]*?)\n\}/g)]
   const declared = blocks.flatMap(m => [...m[1].matchAll(/--((?:color|container|text|font)-[\w-]+):/g)].map(t => t[1]))
-  assert.ok(declared.length > 60, `tokens declared: ${declared.length}`)
+  assert.ok(declared.length >= 4, `tokens declared: ${declared.length}`)
   const rest = blocks.reduce((text, m) => text.replace(m[0], ''), css)
   const source = [...vue, ...files('app', /\.(ts|css)$/), ...files('shared', /\.ts$/), ...files('server', /\.ts$/)]
     .filter(([path]) => path !== 'app/assets/css/main.css').map(([, text]) => text).join('\n') + config
@@ -179,7 +180,7 @@ test('every design token main.css declares is used somewhere', () => {
     // token table ('cyan-dot' in chartTheme.ts).
     return !rest.includes(`--${token}`) && !source.includes(`--${token}`) && !new RegExp(`[-:('"]${name}(?![\\w-])`).test(source)
   })
-  assert.deepEqual(unused, [], 'declared in @theme and referenced nowhere: every preset carries it for nothing')
+  assert.deepEqual(unused, [], 'declared in @theme and referenced nowhere')
 })
 
 // ── weight ───────────────────────────────────────────────────────────────────

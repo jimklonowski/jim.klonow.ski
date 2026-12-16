@@ -1,10 +1,10 @@
 <template>
-  <!-- Safe-area padding keeps the last row clear of the iPhone home bar in the standalone PWA
-       (viewport-fit=cover); it's zero in a browser tab. -->
-  <footer class="bg-status border-t border-line pb-[env(safe-area-inset-bottom)]">
-    <!-- Same wrap-below-sm treatment as StatusLine: sign in / sign out sat off the right
-         edge of a phone screen behind a horizontal scroll nobody would find. -->
-    <div class="flex flex-wrap sm:flex-nowrap items-center gap-x-4 sm:gap-x-5 gap-y-0.5 px-3 sm:px-4 py-1 sm:py-0 min-h-7.5 sm:h-7.5 text-label text-faint whitespace-nowrap overflow-x-auto">
+  <!-- The bar itself is the suite's (base layer: the surface, the side margins, the padding for
+       the iPhone home bar in the standalone PWA); what it says is this app's. -->
+  <SuiteFooter>
+    <!-- Wraps on a phone rather than scrolling sideways: sign in / sign out sat off the right
+         edge of the screen behind a horizontal scroll nobody would find. -->
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-0.5 whitespace-nowrap sm:gap-x-5">
       <span class="shrink-0">jim.klonow.ski v2</span>
 
       <!-- The owner gets the live /api/health check (task runs and data feeds); everyone else
@@ -28,9 +28,23 @@
       </template>
 
       <span class="sm:ml-auto shrink-0 flex items-center gap-1.5">
-        <span class="hidden sm:inline">⌘K command</span>
+        <!-- The command palette is the site's search (markers, days, compounds, pages): the
+             header's command bar opens it too, but that is a screen away at the foot of a long
+             page. The shortcut is only named where there is a keyboard to press it on. -->
+        <button
+          type="button"
+          class="text-muted hover:text-accent cursor-pointer"
+          @click="paletteOpen = true"
+        >
+          <span class="hidden sm:inline">⌘K </span>search
+        </button>
+        <span>·</span>
+        <NuxtLink
+          to="/privacy"
+          class="text-muted hover:text-accent"
+        >privacy</NuxtLink>
+        <span>·</span>
         <template v-if="role">
-          <span class="hidden sm:inline">·</span>
           <span>{{ role }} session</span>
           <span>·</span>
           <button
@@ -40,7 +54,6 @@
           >sign out</button>
         </template>
         <template v-else>
-          <span class="hidden sm:inline">·</span>
           <NuxtLink
             to="/labs/login"
             class="text-accent hover:text-accent-hover"
@@ -48,12 +61,13 @@
         </template>
       </span>
     </div>
-  </footer>
+  </SuiteFooter>
 </template>
 
 <script setup lang="ts">
 const { role } = await useAuth()
 const { hasSession, data: summary } = useOverviewSummary(role)
+const paletteOpen = useState('command-palette-open', () => false)
 
 async function logout() {
   await $fetch('/api/auth/logout', { method: 'POST' })

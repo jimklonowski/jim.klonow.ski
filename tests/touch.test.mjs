@@ -1,4 +1,5 @@
-// Touch screens (audit #44 item 55): the rules in main.css's "Touch" section, and the one thing
+// Touch screens (audit #44 item 55): the rules in the "Touch" section of the suite's stylesheet
+// (the base layer's theme.css, where they moved from this app's main.css), and the one thing
 // about them a later edit can silently undo — a control drawn as a bare glyph (✕ ▾ ‹ …) that
 // nobody gave a tap area. Every template in the app is parsed and each such control must have
 // one: `tap` on itself, `tap-actions` on the cluster it sits in, or a real size.
@@ -6,9 +7,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { parse } from 'vue/compiler-sfc'
+import { THEME_CSS, layerFile } from './_setup/layer.mjs'
 
 const root = new URL('../', import.meta.url)
-const css = readFileSync(new URL('app/assets/css/main.css', root), 'utf8').replace(/\r\n/g, '\n')
+const css = layerFile(THEME_CSS)
 
 /** Every .vue file under app/, as [repo path, source]. */
 function vueFiles(dir = 'app') {
@@ -26,7 +28,7 @@ const depthAt = index => [...css.slice(0, index)].reduce((d, ch) => d + (ch === 
 
 test('on a touch screen no field\'s text is under 16px, and no layer can outrank the rule', () => {
   const at = css.indexOf('@media (pointer: coarse) {\n  input:not(')
-  assert.ok(at > 0, 'the rule is in main.css')
+  assert.ok(at > 0, 'the rule is in the layer\'s theme.css')
   assert.equal(depthAt(at), 0, 'unlayered: a rule inside @layer loses to every utility')
   const rule = css.slice(at, css.indexOf('\n}\n', at))
   for (const part of ['\n  textarea,\n', '\n  select,\n', '[contenteditable]:not([contenteditable=\'false\']) {\n', 'font-size: max(16px, 1em);']) {
@@ -103,7 +105,7 @@ test('every control drawn as a bare glyph has a tap area', () => {
     }
   }
   assert.ok(seen >= 30, `the scan finds the controls it is meant to (${seen})`)
-  assert.deepEqual(bare, [], 'add `tap` (main.css, "Touch"), or `tap-actions` to the cluster it ends')
+  assert.deepEqual(bare, [], 'add `tap` (theme.css in the base layer, "Touch"), or `tap-actions` to the cluster it ends')
 })
 
 test('the scan reads a control the way a reader would', () => {
@@ -129,6 +131,6 @@ test('a clipped box never holds a tap area it would cut off', () => {
   }
   assert.deepEqual(clipped, [])
   // TuiHeader's label holds the vitals ‹ ›: truncated, but clipped sideways only.
-  const header = readFileSync(new URL('app/components/TuiHeader.vue', root), 'utf8')
+  const header = layerFile('app/components/TuiHeader.vue')
   assert.match(header, /<span class="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">┌ <slot name="label">/)
 })

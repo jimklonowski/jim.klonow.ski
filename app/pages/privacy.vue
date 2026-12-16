@@ -240,9 +240,9 @@
         />
         <p class="mt-2.5 text-row leading-[1.7] text-dim">
           The site sets a single signed, HTTP-only session cookie when someone signs in, plus a short-lived
-          cookie that authorizes lab uploads. Choosing a display preset, font, or text size in the header
-          stores that choice in two plain first-party cookies on your device (the preference itself and a
-          light/dark flag); nothing in them identifies you. There are no analytics, advertising, or
+          cookie that authorizes lab uploads. Choosing the dark or paper page, or a text size, in the header
+          stores that choice in plain first-party cookies on your device (the two choices, kept for every
+          klonow.ski site, and a light/dark flag); nothing in them identifies you. There are no analytics, advertising, or
           third-party tracking cookies. To block abuse, visitor IP addresses are counted on the sign-in, share-link, demo,
           and AI endpoints; the counts are used for rate limiting and nothing else. Cloudflare also keeps
           short-lived request logs, which include IP addresses and requested URLs, so the site can be run

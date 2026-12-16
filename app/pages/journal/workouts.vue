@@ -82,7 +82,7 @@
           class="grid grid-cols-[auto_1fr] lg:grid-cols-[12.5ch_minmax(0,1fr)_7.5ch_12.5ch_11ch_8ch_12.5ch_16ch] gap-x-2.5 gap-y-1 items-baseline py-1.5 border-b border-line-row last:border-0 text-small"
         >
           <!-- The stat columns are sized in `ch`, not px: a character is as wide as the row's text,
-               so the columns grow with the DISPLAY picker's text size. In px, the largest size
+               so the columns grow with the reader's text size. In px, the largest size
                pushed every figure into its neighbour. Each is as wide as the longest value it
                can hold ("1134 kcal", "⚡ 15.2", "♥ 174/193", "120.4 min", "26.2 mi ↑1,234"). -->
           <span class="text-muted uppercase">{{ formatDate(w.date, 'monthDay') }}</span>

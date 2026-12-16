@@ -4,12 +4,12 @@
 // Plain TS with no imports, so the node test runner can load it (tests/theme.test.mjs).
 
 /**
- * The main.css tokens as `var()` strings, for script that needs a color as a value: chart marks
+ * The theme's tokens (the layer's theme.css, plus the series colours in main.css) as `var()` strings, for script that needs a color as a value: chart marks
  * and inline styles computed per value. TanStack's SVG carries them verbatim into fill/stroke
- * attributes and the browser resolves them against the active `html[data-theme]` block — so a
- * display preset switch repaints every chart with no re-render, and there is no copy of the
+ * attributes and the browser resolves them against the active preset's block — so a
+ * mode switch repaints every chart with no re-render, and there is no copy of the
  * palette to keep in step. Keys are the token names without `--color-`; tests/theme.test.mjs
- * holds each to a token main.css declares.
+ * holds each to a token one of the two stylesheets declares.
  *
  * Alpha is the one thing a var() cannot carry: a tint is a color plus a separate opacity, as in
  * ANNOTATION_STYLE.

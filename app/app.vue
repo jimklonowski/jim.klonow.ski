@@ -1,59 +1,26 @@
 <template>
-  <UApp>
-    <!-- Pages await their data in setup, so SPA navigation suspends with no feedback —
-         this phosphor progress bar is the loading state for every route. -->
-    <NuxtLoadingIndicator
-      :color="CHART_ACCENT"
-      :height="2"
-    />
+  <!-- SuiteApp (base layer) is Nuxt UI's <UApp> plus the theme on <html> and the loading bar
+       (pages await their data in setup, so SPA navigation suspends with no feedback — that bar
+       in the accent is the loading state for every route). -->
+  <SuiteApp>
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>
-  </UApp>
+  </SuiteApp>
 </template>
 
 <script setup>
-import { CHART_ACCENT } from '~/utils/chartTheme'
-
-// The display preset, face and size, from the `display` cookie (so they are in the SSR HTML and
-// never flash), or the ones the header's picker is previewing. Going on <html> as
-// data-theme/data-font/data-scale is all it takes: app/assets/css/themes.css redefines every
-// --color-*, --font-* and --type-scale token under those attributes, and nothing on the site
-// paints or sets type with anything else.
-const { active: theme, activeFont: font, activeScale: scale, preset } = useTheme()
-
-// Nuxt UI's own internals — `scheme-dark` on <body>, native form controls, scrollbars — follow the
-// color-mode module's class rather than our tokens, so it is kept in step with the preset: PAPER
-// is the one light page. (Our --ui-* map in main.css already applies to both classes.) The
-// module's client plugin runs its preference watcher immediately and registers its value watcher
-// after it, so a preference changed during SSR arrives in the payload, flips the value before
-// anything listens, and the <html> class never follows. Hence client-only, after mount: the
-// change then goes through both watchers. (The module stores the result in its own cookie, so
-// the next server render starts out right.)
-const colorMode = useColorMode()
-const applyScheme = () => {
-  if (import.meta.client) colorMode.preference = preset.value.light ? 'light' : 'dark'
-}
-watch(() => preset.value.light, applyScheme)
-useNuxtApp().hook('app:mounted', applyScheme)
+// The colors, the text size and the tags that follow them (viewport, theme-color, the iOS status
+// bar style) are SuiteApp's: the app's accent with the reader's mode and size, kept in cookies
+// for the whole suite (the layer's useSuiteTheme). This carries a choice made in the old
+// per-app picker across, once.
+useLegacyDisplayCookie()
 
 useHead({
   meta: [
-    // viewport-fit=cover lets the standalone PWA paint behind the iPhone notch/home bar
-    // instead of showing white bands there.
-    { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
-    // The browser chrome matches the page surface of whichever preset is on.
-    { name: 'theme-color', content: () => preset.value.tokens.bg },
     // Add-to-homescreen: open as a standalone app rather than a Safari tab.
     { name: 'mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-capable', content: 'yes' },
-    // iOS draws the standalone status bar itself, from this tag, not from theme-color: `black`
-    // is an opaque black bar with white text — right over the dark presets' near-black page,
-    // wrong over PAPER, where it sat as a black band on a cream page (audit #43 item 49).
-    // `default` is the opaque white bar with dark text PAPER wants. Neither is translucent, so
-    // the page never paints under the clock and needs no top safe-area inset; viewport-fit=cover
-    // above is for the home indicator at the bottom, which the footer does pad for.
-    { name: 'apple-mobile-web-app-status-bar-style', content: () => (preset.value.light ? 'default' : 'black') },
     { name: 'apple-mobile-web-app-title', content: 'JCK Health' }
   ],
   link: [
@@ -63,13 +30,7 @@ useHead({
     { rel: 'icon', type: 'image/png', sizes: '48x48', href: '/favicon-48.png' },
     { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
     { rel: 'manifest', href: '/site.webmanifest' }
-  ],
-  htmlAttrs: {
-    'lang': 'en',
-    'data-theme': theme,
-    'data-font': font,
-    'data-scale': scale
-  }
+  ]
 })
 
 // Each page sets its own `useSeoMeta({ title, description })` with just the bare leaf name

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { DexaEntry } from '~/composables/useDexaEntries'
-import { hexChannels } from '#shared/utils/oklch'
 import { scanTag } from '#shared/utils/scanTag'
 import { DEXA_NOISE, deltaInfo, type Delta } from '~/utils/dexaDeltas'
 
@@ -440,8 +439,8 @@ onMounted(async () => {
     }
     // The shader has no CSS to resolve a token, so its three colors are read off <html>'s computed
     // style — as raw sRGB channels, which is what the literals they replace were, not through
-    // THREE.Color's color management — and read again whenever the display preset changes
-    // `data-theme` (app.vue), so a theme switch reaches the mesh along with everything else.
+    // THREE.Color's color management — and read again whenever the reader's mode changes
+    // `data-mode` (the layer's SuiteApp), so a switch reaches the mesh along with everything else.
     const token = (name: string) => {
       const [r, g, b] = hexChannels(getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim())
       return new THREE.Vector3(r / 255, g / 255, b / 255)
@@ -453,7 +452,7 @@ onMounted(async () => {
     }
     applyPalette()
     const themeObserver = new MutationObserver(applyPalette)
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode', 'data-accent'] })
     const material = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, vertexColors: true })
     const mesh = new THREE.Mesh(geometry, material)
     cleanups.push(() => {

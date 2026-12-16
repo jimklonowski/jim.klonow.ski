@@ -1,23 +1,24 @@
 // The /ticker Open Graph card: the raster and PNG encoder (shared/utils/pixelCanvas.ts), the ink
-// hexes against main.css, and the card itself (shared/utils/tickerCard.ts) decoded back out of
+// hexes against the suite's theme, and the card itself (shared/utils/tickerCard.ts) decoded back out of
 // its PNG.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { deflateSync, inflateSync } from 'node:zlib'
 import { createRaster, drawText, encodePng, fillRect, hasGlyph, hexToRgb, textWidth } from '../shared/utils/pixelCanvas.ts'
 import { INK_HEX, TOKEN_HEX, TOKEN_PROPERTY } from '../shared/utils/tickerInks.ts'
 import { CARD_HEIGHT, CARD_WIDTH, renderTickerCard } from '../shared/utils/tickerCard.ts'
 import { crc32 } from '../shared/utils/exifGps.ts'
+import { THEME_CSS, layerFile } from './_setup/layer.mjs'
 
 const deflate = bytes => new Uint8Array(deflateSync(bytes))
 const px = (r, x, y) => Array.from(r.data.subarray((y * r.width + x) * 4, (y * r.width + x) * 4 + 3))
 
-test('the token hexes match main.css, so the Worker draws the theme the browser shows', () => {
-  const css = readFileSync('app/assets/css/main.css', 'utf8')
+test('the token hexes match the default preset, so the Worker draws the theme the browser shows', () => {
+  // The base layer's theme.css: its @theme block is the default preset (phosphor, dark).
+  const css = layerFile(THEME_CSS)
   for (const [token, property] of Object.entries(TOKEN_PROPERTY)) {
     const m = new RegExp(`${property}:\\s*(#[0-9a-fA-F]{6})`).exec(css)
-    assert.ok(m, `${property} is declared in main.css`)
+    assert.ok(m, `${property} is declared in the layer's theme.css`)
     assert.equal(TOKEN_HEX[token].toLowerCase(), m[1].toLowerCase(), token)
   }
   for (const [ink, hex] of Object.entries(INK_HEX)) assert.match(hex, /^#[0-9a-f]{6}$/i, ink)

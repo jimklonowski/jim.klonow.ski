@@ -11,6 +11,14 @@ const pdfjsPackage = createRequire(import.meta.url).resolve('pdfjs-dist/package.
 const pdfjsVersion = (createRequire(import.meta.url)('pdfjs-dist/package.json') as { version: string }).version
 
 export default defineNuxtConfig({
+  // The suite's base layer (github.com/jimklonowski/base.klonow.ski): the terminal theme, the
+  // shell components, the fonts, the color-mode setup, the dev server's host and TLS, the lint
+  // style and the Cloudflare preset. This file holds what is the health app's own.
+  extends: ['@klonowski/base'],
+
+  // The layer lists four of these as well (eslint, ui, vueuse, cloudflare-dev). They stay named
+  // here because the order is this app's: a module listed here loads in this position, and one
+  // the layer alone names would load after all of these.
   modules: [
     '@comark/vue',
     '@nuxt/eslint',
@@ -34,15 +42,6 @@ export default defineNuxtConfig({
   site: {
     name: 'jim.klonow.ski',
     url: 'https://jim.klonow.ski'
-  },
-
-  // Every display preset but PAPER is dark — default (and fall back) to dark. app.vue sets the
-  // preference from the active preset; stored in a cookie (not localStorage) so the server
-  // renders the right class for a returning PAPER visitor instead of flashing dark controls.
-  colorMode: {
-    preference: 'dark',
-    fallback: 'dark',
-    storage: 'cookie'
   },
 
   ui: {
@@ -181,17 +180,6 @@ export default defineNuxtConfig({
     }
   },
 
-  // The dev server's hostname and TLS files come from the environment (.env, see .env.example):
-  // which machine this runs on, and under what name, is not this public file's to say (audit
-  // #44 item 58). With none set, `pnpm dev` is plain http on localhost.
-  devServer: {
-    ...(process.env.DEV_HOST ? { host: process.env.DEV_HOST } : {}),
-    port: 3000,
-    ...(process.env.DEV_TLS_CERT && process.env.DEV_TLS_KEY
-      ? { https: { cert: process.env.DEV_TLS_CERT, key: process.env.DEV_TLS_KEY } }
-      : {})
-  },
-
   experimental: {
     nitroAutoImports: true
   },
@@ -199,12 +187,8 @@ export default defineNuxtConfig({
   // Kept equal to wrangler.jsonc's compatibility_date — two runtimes, one behavior vintage.
   compatibilityDate: '2026-10-01',
 
+  // The Cloudflare preset is the layer's.
   nitro: {
-    preset: 'cloudflare_module',
-    cloudflare: {
-      deployConfig: true,
-      nodeCompat: true
-    },
     // NOT compressPublicAssets: it writes .gz/.br twins of every public file (278 of them) that
     // Workers static assets never serve — Cloudflare compresses at the edge on its own.
     experimental: { tasks: true },
@@ -237,47 +221,7 @@ export default defineNuxtConfig({
   // Charts are Nuxt UI's Chart (TanStack Charts) behind app/components/AreaChart.vue and
   // BarChart.vue since 2026-10-19; echarts and nuxt-echarts left with that change.
 
-  eslint: {
-    config: {
-      stylistic: {
-        commaDangle: 'never',
-        braceStyle: 'stroustrup'
-      }
-    }
-  },
-
-  fonts: {
-    // NOTE: a global `provider` deletes all other providers (including `local`),
-    // which breaks per-family provider overrides — set provider per family instead
-    // provider: 'fontsource',
-    families: [
-      {
-        name: 'Departure Mono',
-        provider: 'local',
-        weights: [400],
-        styles: ['normal']
-      },
-      {
-        name: 'JetBrains Mono',
-        provider: 'fontsource',
-        weights: [400, 500, 700],
-        styles: ['normal'],
-        subsets: ['latin']
-      },
-      // The DISPLAY picker's alternate faces (shared/utils/displayFonts.ts), self-hosted like
-      // JetBrains Mono. `preload: false` matters: @nuxt/fonts preloads every face it finds in the
-      // entry CSS on every page's <head> by default, and a visitor only ever uses one of these.
-      // (The default keeps its preload for the first paint; tests/theme.test.mjs checks the flag.)
-      ...['IBM Plex Mono', 'Fira Code', 'Source Code Pro', 'Geist Mono'].map(name => ({
-        name,
-        provider: 'fontsource' as const,
-        weights: [400, 500, 700],
-        styles: ['normal' as const],
-        subsets: ['latin'],
-        preload: false
-      }))
-    ]
-  },
+  // The two faces (JetBrains Mono, Departure Mono) are the layer's.
 
   icon: {
     // The site mark (jck:logo). Files in this directory become `i-jck-<filename>`.
@@ -289,6 +233,7 @@ export default defineNuxtConfig({
     // preset — under that default any icon the client scan missed was fetched from
     // api.iconify.design during SSR, which is both a third-party request on a site that claims
     // to self-host everything and a render that fails when that host is unreachable.
+    // (The layer bundles lucide for server rendering; this app restates `false`, which wins.)
     clientBundle: { scan: true, includeCustomCollections: true },
     serverBundle: false,
     fallbackToApi: false

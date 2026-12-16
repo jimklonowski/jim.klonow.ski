@@ -59,7 +59,6 @@ import { scaleOrdinal } from '@tanstack/charts/scales/ordinal'
 import { scalePoint } from '@tanstack/charts/scales/point'
 import { annotationsAt } from '#shared/utils/chartAnnotations'
 import type { PlacedAnnotation } from '#shared/utils/chartAnnotations'
-import { SCALES } from '#shared/utils/displayScale'
 import { splitRuns } from '~/utils/chartRuns'
 import { ANNOTATION_STYLE, CHART_AXIS, CHART_GRID_FIXED, CHART_WARN, seriesSymbol } from '~/utils/chartTheme'
 
@@ -200,12 +199,12 @@ const stepAfter = (() => {
 })()
 
 /**
- * The fixed gutters, scaled with the SIZE setting: the chart's axis text follows --type-scale
+ * The fixed gutters, scaled with the reader's text size: the chart's axis text follows --type-scale
  * (10 px → 12.5 px at XL), but CHART_GRID_FIXED was sized for the 10 px face, so a four-character
  * y-label at XL ran into the left edge (audit #42 item 37 — measured 2 px of clearance left on a
  * two-character label). Both charts of a stacked pair scale alike, so they stay flush.
  */
-const { activeScale } = useTheme()
+const { activeScale } = useSuiteTheme()
 const scaledGutter = computed(() => {
   const factor = SCALES[activeScale.value]?.factor ?? 1
   return {

@@ -18,6 +18,9 @@ allowBuilds:
 catalog:
   vue: &vue 3.5.47
 
+minimumReleaseAgeExclude:
+  - '@nuxt/ui@4.13.3'
+
 overrides:
   # Nuxt UI lists its editor's 17 @tiptap/* packages as hard dependencies. No page here renders
   # an editor, so they are dropped ('-' removes a dependency; pnpm has no wildcard for it). If a
@@ -55,22 +58,22 @@ overrides:
 
   # One copy of each
   tslib: 2.8.1
-  vue: *vue
-  '@vue/shared': *vue
-  '@vue/reactivity': *vue
-  '@vue/runtime-core': *vue
-  '@vue/runtime-dom': *vue
-  '@vue/server-renderer': *vue
-  '@vue/compiler-core': *vue
-  '@vue/compiler-dom': *vue
-  '@vue/compiler-sfc': *vue
-  '@vue/compiler-ssr': *vue
+  vue: 3.5.47
+  '@vue/shared': 3.5.47
+  '@vue/reactivity': 3.5.47
+  '@vue/runtime-core': 3.5.47
+  '@vue/runtime-dom': 3.5.47
+  '@vue/server-renderer': 3.5.47
+  '@vue/compiler-core': 3.5.47
+  '@vue/compiler-dom': 3.5.47
+  '@vue/compiler-sfc': 3.5.47
+  '@vue/compiler-ssr': 3.5.47
 
   # @unhead/vue pins unhead exactly, but nuxt asks for a caret range and pnpm keeps whatever is locked,
   # so a bump of one left unhead 3.5.4 beside 3.5.5. Check `pnpm view nuxt@<ver> dependencies.unhead`
   # before moving Nuxt: this must stay inside that range.
   unhead: &unhead 3.5.5
-  '@unhead/vue': *unhead
+  '@unhead/vue': 3.5.5
 
   # @nuxtjs/seo's sub-modules share these. The seo module refuses to start when nuxt-site-config is
   # older than it asks for ("does not satisfy >=5.2.0"), and pnpm keeps the locked copy for every
@@ -78,5 +81,5 @@ overrides:
   # `pnpm view @nuxtjs/seo@<ver> dependencies` gives the minimums.
   nuxtseo-shared: 6.0.7
   nuxt-site-config: &site-config 5.2.0
-  nuxt-site-config-kit: *site-config
-  site-config-stack: *site-config
+  nuxt-site-config-kit: 5.2.0
+  site-config-stack: 5.2.0

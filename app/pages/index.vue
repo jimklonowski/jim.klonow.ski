@@ -337,8 +337,8 @@
     <!--
       The digest is the one panel with no length ceiling — a wordy weekly recap used to set the
       row height and leave the other two columns sitting above a screen of dead space. As the
-      third column (xl) the inner box is capped to the viewport (chrome is 7.1875rem: 53px header
-      + 31px status + 31px footer) as a flex column: HomeDigest scrolls its prose region internally
+      third column (xl) the inner box is capped to the viewport less the chrome (the bars around
+      <main>, measured by the layout: --chrome-above and --chrome-below) as a flex column: HomeDigest scrolls its prose region internally
       and keeps its action bar in flow at the bottom.
 
       The cap lives on an inner box, not the section, because the section stays stretched to the
@@ -346,7 +346,7 @@
       cell showing the grid's line-coloured background — an empty block under the TICKER bar once
       you scrolled to the page bottom. The inner box is also sticky: nothing in the page chrome is
       sticky, so as the header and status line scroll off the top the box pins to the viewport and
-      the cap grows by the same amount (--chrome-scrolled, tracked in the script, 0 → 84px), which
+      the cap grows by the same amount (--chrome-scrolled, tracked in the script, 0 → the chrome above), which
       keeps the bar pinned just above the footer for the whole scroll. h-full means it never
       outgrows the row when the row is the shorter of the two.
 
@@ -358,7 +358,7 @@
       class="bg-bg min-w-0 lg:col-span-2 xl:col-span-1 xl:min-h-0"
     >
       <div
-        class="px-6 pt-4 pb-5 xl:sticky xl:top-0 xl:h-full xl:max-h-[calc(100dvh-7.25rem+var(--chrome-scrolled,0px))] xl:flex xl:flex-col xl:min-h-0"
+        class="px-6 pt-4 pb-5 xl:sticky xl:top-0 xl:h-full xl:max-h-[calc(100dvh_-_var(--chrome-above)_-_var(--chrome-below)_+_var(--chrome-scrolled,0px))] xl:flex xl:flex-col xl:min-h-0"
         :style="{ '--chrome-scrolled': `${chromeScrolled}px` }"
       >
         <HomeDigest
@@ -405,17 +405,21 @@ const { role, isOwner, canEdit } = await useAuth()
 // rendered broken. See shared/utils/access.ts.
 const isFullAccess = computed(() => isFullAccessRole(role.value))
 
-// How much of the chrome above the grid (53px header + 31px status line) has scrolled off the
+// How much of the chrome above the grid (the header and the status line) has scrolled off the
 // top of the viewport. The digest column's sticky box (template above) adds this to its height
 // cap so it grows into the room the header vacates. Clamped, so once past the chrome the value
 // — and the inline style it feeds — stops changing on every scroll event. Read once on mount
-// too: a reload restores the old scroll position without firing a scroll event.
-const CHROME_ABOVE_PX = 84
+// too: a reload restores the old scroll position without firing a scroll event. How tall that
+// chrome is comes from the layout (useChrome), which measures it: these were written-down pixel
+// counts until the bars became the suite's, and a cap 16px too tall made the page taller than
+// the window, so the wheel scrolled this column before it would show the footer.
+const { above: chromeAbove } = useChrome()
 const chromeScrolled = ref(0)
 function trackChromeScrolled() {
-  chromeScrolled.value = Math.min(Math.max(window.scrollY, 0), CHROME_ABOVE_PX)
+  chromeScrolled.value = Math.min(Math.max(window.scrollY, 0), chromeAbove.value)
 }
 onMounted(trackChromeScrolled)
+watch(chromeAbove, trackChromeScrolled)
 useEventListener('scroll', trackChromeScrolled, { passive: true })
 
 // Same conditional-composable rule as the cycles/planned-draws fetches below: only the roles

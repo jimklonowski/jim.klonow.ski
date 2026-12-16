@@ -1,5 +1,7 @@
 <template>
-  <div class="flex min-h-[calc(100dvh-7.25rem)]">
+  <div class="flex min-h-[calc(100dvh_-_var(--chrome-above)_-_var(--chrome-below))]">
+    <!-- The min-height above: the window less the bars around <main> (measured by the layout,
+         useChrome). -->
     <!-- Rail (wide screens): TICKER hosts, with the saved conversations under it. -->
     <aside class="hidden lg:flex flex-col w-64 shrink-0 border-r border-line px-4 py-5">
       <div class="flex flex-col items-center">
