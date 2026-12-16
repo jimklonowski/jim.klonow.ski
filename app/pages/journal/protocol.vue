@@ -60,6 +60,65 @@
       </p>
     </section>
 
+    <!-- Every earlier core change (audit #44 item 85): the same watch, each anchored on its own
+         change and ended the day before the next one, so a dose is judged by what it settled
+         into before the schedule moved again. Newest first; the rest behind "show all". -->
+    <section
+      v-if="earlierChanges.length"
+      class="mx-4 sm:mx-6 mt-3 border border-line-soft px-3.5 py-3"
+      data-change-history
+    >
+      <TuiHeader
+        :label="`EARLIER CORE CHANGES · ${earlierChanges.length}`"
+        :dashes="6"
+      />
+      <p class="mt-1 text-meta text-faint">
+        Each: the 4 weeks before it against its last 2 weeks before the next change, noise-thresholded. Changes close together share their weeks, so read a short one with its neighbours.
+      </p>
+      <div class="mt-2 flex flex-col gap-2.5">
+        <div
+          v-for="c in shownChanges"
+          :key="c.from"
+          class="text-small min-w-0"
+          data-change-row
+        >
+          <p class="flex gap-x-2.5 gap-y-0.5 flex-wrap items-baseline">
+            <span class="text-dim tabular-nums shrink-0">{{ formatDate(c.from, 'monthDay') }}</span>
+            <span class="text-hi">{{ c.texts.join(' + ') }}</span>
+            <span class="ml-auto text-meta text-faint shrink-0">{{ c.days }} day{{ c.days === 1 ? '' : 's' }} on it</span>
+          </p>
+          <p
+            v-if="c.line"
+            :class="c.lineClass"
+          >
+            {{ c.line.text }}
+          </p>
+          <p
+            v-else
+            class="text-faint"
+          >
+            Not enough logged vitals on both sides.
+          </p>
+          <p
+            v-for="n in c.notes"
+            :key="n"
+            class="text-meta text-faint"
+          >
+            {{ n }}
+          </p>
+        </div>
+      </div>
+      <button
+        v-if="earlierChanges.length > CHANGES_SHOWN"
+        type="button"
+        class="mt-2 text-label text-faint hover:text-accent cursor-pointer"
+        data-change-history-toggle
+        @click="allChanges = !allChanges"
+      >
+        {{ allChanges ? '▴ fewer' : `▾ show all ${earlierChanges.length}` }}
+      </button>
+    </section>
+
     <!-- The groups flow into columns from lg (two, three from 2xl — Jim's 2040px screen), each
          group kept whole: one full-width column put the dose 1,800px from its name and the 28
          rows two screens tall, and a 5xl cap just left the right half of the page empty. The
@@ -488,7 +547,7 @@
 </template>
 
 <script setup lang="ts">
-import { protocolChangeWatch, signalsLine } from '#shared/utils/cycleSignals'
+import { AFTER_DAYS, coreChangeHistory, protocolChangeWatch, signalsLine } from '#shared/utils/cycleSignals'
 import { pgxHeading, pgxNotesForCompound } from '#shared/utils/pgx'
 import { cadenceOf as cadenceText } from '#shared/utils/protocolRules'
 import { parseWeekdays, type ProtocolItemRow, type ProtocolVersionRow } from '#shared/utils/protocolStore'
@@ -519,7 +578,27 @@ const { data: healthData } = useHealthMetricsEntries()
 const today = useToday()
 const changeWatch = computed(() => protocolChangeWatch(effectiveRules(cyclesData.value ?? [], protocolRules.value), today.value, journalData.value ?? [], healthData.value ?? []))
 const changeLine = computed(() => (changeWatch.value ? signalsLine(changeWatch.value.signals) : null))
-const changeLineClass = computed(() => ({ danger: 'text-danger', warn: 'text-warn', accent: 'text-accent', muted: 'text-muted' })[changeLine.value?.tone ?? 'muted'])
+const TONE_CLASS = { danger: 'text-danger', warn: 'text-warn', accent: 'text-accent', muted: 'text-muted' } as const
+const changeLineClass = computed(() => TONE_CLASS[changeLine.value?.tone ?? 'muted'])
+
+// Every earlier core change, each with its own before/after (item 85). The one the section above
+// watches is left out; once that one is past the watch's horizon it joins the list.
+const CHANGES_SHOWN = 4
+const allChanges = ref(false)
+const earlierChanges = computed(() => {
+  const watched = changeWatch.value?.change.from
+  return coreChangeHistory(effectiveRules(cyclesData.value ?? [], protocolRules.value), today.value, journalData.value ?? [], healthData.value ?? [])
+    .filter(c => c.from !== watched)
+    .map((c) => {
+      const line = signalsLine(c.signals)
+      const notes = [
+        c.until && c.days < AFTER_DAYS ? `Read over all ${c.days} day${c.days === 1 ? '' : 's'} before the next change.` : '',
+        c.inBaseline.length ? `The 4 weeks before it already ran across ${c.inBaseline.map(b => `${b.text} (${formatDate(b.from, 'monthDay')})`).join(', ')}.` : ''
+      ].filter(Boolean)
+      return { ...c, line, lineClass: TONE_CLASS[line?.tone ?? 'muted'], notes }
+    })
+})
+const shownChanges = computed(() => allChanges.value ? earlierChanges.value : earlierChanges.value.slice(0, CHANGES_SHOWN))
 
 // The drug-gene notes (item 78): a row whose compound a note names wears the gene as a chip.
 const { data: pgxData } = usePgxNotes()

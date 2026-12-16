@@ -2,7 +2,7 @@
 // rate escalation, and the good-direction cap. Same zero-framework runner as cycles.test.mjs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { activeSignals, computeCycleSignals, computeSignalsFrom, latestCoreChange, protocolChangeWatch, signalShorthand, signalsLine } from '../shared/utils/cycleSignals.ts'
+import { activeSignals, computeCycleSignals, computeSignalsFrom, coreChangeHistory, latestCoreChange, protocolChangeWatch, signalShorthand, signalsLine } from '../shared/utils/cycleSignals.ts'
 import { shiftDays } from '../shared/utils/dates.ts'
 
 test('the protocol-change watch (item 67): anchored on the newest core dose change, the cycle model otherwise', () => {
@@ -42,6 +42,42 @@ test('the protocol-change watch (item 67): anchored on the newest core dose chan
   assert.equal(protocolChangeWatch(rules, '2027-04-22', rows, []).change.text, 'hCG 300→250 IU Tue+Fri')
   assert.equal(protocolChangeWatch(rules, '2027-04-23', rows, []), null, 'day 181: expired')
   assert.equal(computeSignalsFrom('2026-10-24', '2026-10-20', rows, []).find(s => s.key === 'bp_systolic').state, 'baseline')
+})
+
+test('every past core change (item 85): each read up to the day before the next, same-day changes as one', () => {
+  const rule = (compound, from, to, doseLabel, weekdays = [1, 4]) => ({ compound, doseLabel, weekdays, from, to })
+  const rules = [
+    rule('Testosterone Cypionate', '2026-06-18', '2026-08-23', '100 mg'),
+    rule('Testosterone Cypionate', '2026-08-24', null, '75 mg'),
+    rule('hCG', '2026-06-18', '2026-09-07', '250 IU', [0, 2, 5]),
+    rule('hCG', '2026-09-08', '2026-09-14', '300 IU', [0, 2, 5]),
+    rule('hCG', '2026-09-15', null, '250 IU', [0, 2, 5]),
+    rule('hCG', '2027-01-01', null, '200 IU', [0, 2, 5]), // ahead of today: not yet a change
+    rule('BPC-157', '2026-07-01', null, '250 mcg') // not core
+  ]
+  // SBP 130 through Aug 23, 124 from Aug 24.
+  const rows = Array.from({ length: 150 }, (_, i) => {
+    const date = shiftDays('2026-05-20', i)
+    return { date, bp_systolic: date < '2026-08-24' ? 130 : 124 }
+  })
+  const history = coreChangeHistory(rules.slice(0, 5).concat(rules[6]), '2026-10-01', rows, [])
+  assert.deepEqual(history.map(c => [c.from, c.texts, c.until, c.days]), [
+    ['2026-09-15', ['hCG 300→250 IU'], null, 17],
+    ['2026-09-08', ['hCG 250→300 IU'], '2026-09-14', 7],
+    ['2026-08-24', ['T 100→75 mg'], '2026-09-07', 15],
+    ['2026-06-18', ['T start 100 mg', 'hCG start 250 IU'], '2026-08-23', 67]
+  ], 'newest first; two starts on one day are one reading')
+  const sbp = c => c.signals.find(s => s.key === 'bp_systolic')
+  // The T cut: 130 in the 4 weeks before, 124 in its last 2 weeks — which end Sep 7, not today.
+  assert.deepEqual([sbp(history[2]).baseline, sbp(history[2]).current, sbp(history[2]).delta], [130, 124, -6])
+  // The week-long hCG bump: its baseline (Aug 11 → Sep 7) straddles the T cut, and says so.
+  assert.deepEqual(history[1].inBaseline, [{ from: '2026-08-24', text: 'T 100→75 mg' }])
+  assert.equal(history[1].asOf, '2026-09-14')
+  assert.deepEqual(history[3].inBaseline, [], 'nothing before the first')
+  // A change still running is read to today; one ahead of today is not listed.
+  assert.equal(history[0].asOf, '2026-10-01')
+  assert.equal(coreChangeHistory(rules, '2026-10-01', rows, []).length, 4)
+  assert.deepEqual(coreChangeHistory([], '2026-10-01', rows, []), [])
 })
 
 // 2026-09-14 is a Monday. Cycle runs 16 weeks unless ended.

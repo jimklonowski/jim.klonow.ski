@@ -265,6 +265,59 @@ export function protocolChangeWatch(rules: readonly ProtocolRule[], today: strin
   return { change, days, signals: computeSignalsFrom(change.from, today, journal, health) }
 }
 
+// --- every past core change (audit #44 item 85) ---
+
+/** One dated core change and what the vitals did over it. */
+export interface ChangeReading {
+  /** YYYY-MM-DD the change took effect. */
+  from: string
+  /** Every core change that day, as the charts label them ("T start 50 mg", "hCG start 250 IU"). */
+  texts: string[]
+  /** The last day on it: the day before the next core change, or null while it still runs. */
+  until: string | null
+  /** Days on it, change day included, through `until` (or today). */
+  days: number
+  /** The day the "after" window ends: `until`, or today. */
+  asOf: string
+  /** The cycle watch's model: the 4 weeks before `from` against the last 2 weeks through `asOf`. */
+  signals: CycleSignal[]
+  /** Earlier core changes inside the 4-week baseline: the "before" already ran on part of them. */
+  inBaseline: CoreChange[]
+}
+
+/** Shorter than this on it, and the "after" window is the whole stretch, not two weeks of it. */
+export const AFTER_DAYS = CURRENT_DAYS
+
+/**
+ * Every core change on or before `today`, newest first, each read the way the latest-change watch
+ * reads it — with the anchor's own end: the day before the next core change. So a change is
+ * judged by the state it settled into before the schedule moved again, never by weeks that
+ * belong to the next one. Changes on one day are one reading. Pure; the protocol page lists them.
+ */
+export function coreChangeHistory(rules: readonly ProtocolRule[], today: string, journal: SignalJournalRow[], health: SignalHealthRow[]): ChangeReading[] {
+  const byDay = new Map<string, string[]>()
+  for (const a of ruleAnnotations(rules.filter(r => CORE_COMPOUNDS.test(r.compound)))) {
+    if (a.kind !== 'dose' || a.from > today) continue
+    byDay.set(a.from, [...(byDay.get(a.from) ?? []), a.text])
+  }
+  const days = [...byDay.keys()].sort()
+  return days.map((from, i) => {
+    const next = days[i + 1]
+    const until = next ? shiftDays(next, -1) : null
+    const asOf = until ?? today
+    const baseFrom = shiftDays(from, -BASELINE_DAYS)
+    return {
+      from,
+      texts: byDay.get(from)!,
+      until,
+      days: diffDays(from, asOf) + 1,
+      asOf,
+      signals: computeSignalsFrom(from, today, journal, health, until),
+      inBaseline: days.slice(0, i).filter(d => d >= baseFrom).flatMap(d => byDay.get(d)!.map(text => ({ from: d, text })))
+    }
+  }).reverse()
+}
+
 /** One line for a strip, a page or a prompt: "▲ Systolic BP +7 mmHg · Weight +2.8 lbs" or
  * "steady: Weight, Resting HR", or '' when nothing has enough data yet. */
 export function signalsLine(signals: CycleSignal[]): { text: string, tone: 'danger' | 'warn' | 'accent' | 'muted' } | null {
