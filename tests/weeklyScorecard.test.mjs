@@ -1,7 +1,8 @@
 // The weekly scorecard (shared/utils/weeklyScorecard.ts) — audit #43 item 79.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bedtimeMinutes, weeklyScorecard } from '../shared/utils/weeklyScorecard.ts'
+import { bedtimeMinutes, trainingKinds, weeklyScorecard, zoneBands } from '../shared/utils/weeklyScorecard.ts'
+import { isCardioType } from '../shared/utils/trainingSplit.ts'
 import { shiftDays } from '../shared/utils/dates.ts'
 import { mealKey } from '../shared/utils/mealKey.ts'
 
@@ -77,9 +78,40 @@ test('training counts sessions; a commute, a walk or a round of disc golf is sai
     { date: '2026-11-05', workout_type: 'Functional Strength Training', duration_min: 30 },
     { date: '2026-11-06', duration_min: 20 }
   ])
-  assert.deepEqual([mixed.value, mixed.detail, mixed.tone], ['3 sessions', '95 min across 3 days · 3 walks, commutes or the like not counted', 'ok'])
+  assert.deepEqual([mixed.value, mixed.detail, mixed.tone], ['3 sessions', '95 min across 3 days · strength 1 (30 min) · cardio 1 (45 min) · other 1 (20 min) · 3 walks, commutes or the like not counted', 'ok'])
   const walksOnly = week([{ date: '2026-11-03', workout_type: 'Walking', duration_min: 30 }])
   assert.deepEqual([walksOnly.value, walksOnly.detail, walksOnly.tone], ['0 sessions', 'none logged · 1 walk, commute or the like not counted', 'warn'])
+})
+
+test('training by kind and by Whoop zone (audit #44 item 86)', () => {
+  // Jim's real types: Apple's "Indoor Cycling" / "Functional Strength Training", Whoop's "spin" /
+  // "functional-fitness". Strength is read first; a typeless or unnamed session is "other".
+  assert.equal(isCardioType('Indoor Cycling'), true)
+  assert.equal(isCardioType('spin'), true)
+  assert.equal(isCardioType('High Intensity Interval Training'), true)
+  assert.equal(isCardioType('Functional Strength Training'), false)
+  assert.equal(isCardioType('functional-fitness'), false)
+  assert.equal(isCardioType('Yoga'), false)
+  assert.equal(isCardioType(null), false)
+  const sessions = [
+    { date: '2026-11-02', workout_type: 'Indoor Cycling', duration_min: 45, hr_zones: [1.4, 18.7, 18.5, 6.4, 0, 0] },
+    { date: '2026-11-03', workout_type: 'functional-fitness', duration_min: 26.5, hr_zones: [19.6, 6.8, 0.1, 0, 0, 0] },
+    { date: '2026-11-04', workout_type: 'spin', duration_min: 45, hr_zones: [1.9, 8, 20.3, 11.2, 3, 0.6] },
+    { date: '2026-11-06', workout_type: 'Functional Strength Training', duration_min: 30 }
+  ]
+  assert.equal(trainingKinds(sessions), 'strength 2 (57 min) · cardio 2 (90 min)')
+  assert.equal(trainingKinds([{ date: START, duration_min: 20 }]), '', 'only typeless sessions: nothing to split')
+  // z1–2 = 18.7+18.5 + 6.8+0.1 + 8+20.3 = 72.4; z3 = 6.4+11.2 = 17.6; z4–5 = 3+0.6 = 3.6.
+  // zones 1–5 = 43.6 + 6.9 + 43.1 = 93.6
+  assert.deepEqual(zoneBands(sessions), { minutes: 94, detail: '72 in zones 1–2 · 18 in 3 · 4 in 4–5 · Whoop, on 3 of 4 sessions' })
+  assert.equal(zoneBands(sessions.slice(0, 1)).detail, '37 in zones 1–2 · 6 in 3 · 0 in 4–5 · Whoop, on the 1 session')
+  assert.match(zoneBands(sessions.slice(0, 1).concat(sessions.slice(2, 3))).detail, /on both sessions$/)
+  assert.match(zoneBands(sessions.slice(0, 3)).detail, /on all 3 sessions$/)
+  assert.equal(zoneBands(sessions.slice(3)), null, 'no session carries zones')
+  const rows = weeklyScorecard({ start: START, end: END, journal: [], health: [], workouts: sessions, estimates: new Map(), scans: [], proteinTarget: null, waterGoalOz: null })
+  assert.deepEqual(rows.map(r => r.key), ['training', 'zones', 'soda'], 'the zones row right under training')
+  assert.equal(rows[0].detail, '147 min across 4 days · strength 2 (57 min) · cardio 2 (90 min)')
+  assert.deepEqual([rows[1].label, rows[1].value, rows[1].tone], ['HR zones', '94 min', 'muted'])
 })
 
 test('the owner\'s drink labels are read for the caffeine row when the index carries them', async () => {

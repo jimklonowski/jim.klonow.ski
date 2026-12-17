@@ -260,7 +260,7 @@ test('a week: the scorecard is the table the page prints, row for row', async ()
     // Friday is the one day logged whole (1200 kcal, 60 g); no scan pair prices a pound.
     '- Intake: 1,200 kcal/day — 1 of 7 days logged whole · no maintenance figure yet',
     '- Protein: 60 g/day — target 150 g · 0 of 1 days met',
-    '- Training: 2 sessions — 106 min across 2 days',
+    '- Training: 2 sessions — 106 min across 2 days · strength 1 (60 min) · cardio 1 (46 min)',
     '- Sleep: 7h 00m/night — 3 nights',
     '- Soda: 3 — ~44 oz · 2 of 7 days',
     '- Caffeine: 75 mg/day — 2 days with any · after 14:00 on 2',
@@ -271,6 +271,14 @@ test('a week: the scorecard is the table the page prints, row for row', async ()
   assert.equal(week.lines.some(l => l.startsWith('Readiness cue')), false, 'a fortnight of history calls no cue')
 })
 
+test('a week\'s Training row carries Whoop\'s zones through the merge: the ride\'s Apple copy wins, its Whoop copy lends the zones (audit #44 item 86)', async () => {
+  const { db, d1 } = withHistory()
+  db.prepare('UPDATE workouts SET hr_zones = ? WHERE external_id = ?').run(JSON.stringify([1, 10, 20, 10, 3, 1]), 'whoop:w2')
+  const week = await weeklyDigestFacts(d1, ...WEEK, RULES, TODAY)
+  assert.equal(lineOf(week, '- Training:'), '- Training: 2 sessions — 106 min across 2 days · strength 1 (60 min) · cardio 1 (46 min)')
+  assert.equal(lineOf(week, '- HR zones:'), '- HR zones: 44 min — 30 in zones 1–2 · 10 in 3 · 4 in 4–5 · Whoop, on 1 of 2 sessions')
+})
+
 test('a week: steps, the bedtime\'s spread, the cues, and a walk told apart from training', async () => {
   const { db, d1 } = withHistory()
   insert(db, 'workouts', { external_id: 'hae:w9', date: '2026-11-14', workout_type: 'Walking', start_time: '2026-11-14 10:00:00 -0600', duration_min: 30, calories: 100 })
@@ -279,7 +287,7 @@ test('a week: steps, the bedtime\'s spread, the cues, and a walk told apart from
   assert.equal(row('Steps'), '- Steps: 8,000/day — 3 days counted · low 7,000, high 9,000')
   // 23:20, 23:30, 23:40: a spread of 8 minutes.
   assert.equal(row('Sleep'), '- Sleep: 7h 00m/night — 3 nights · bedtime ±8 min')
-  assert.equal(row('Training'), '- Training: 2 sessions — 106 min across 2 days · 1 walk, commute or the like not counted')
+  assert.equal(row('Training'), '- Training: 2 sessions — 106 min across 2 days · strength 1 (60 min) · cardio 1 (46 min) · 1 walk, commute or the like not counted')
   // The Workouts line counts everything logged and says how that differs from the table.
   assert.equal(lineOf(week, 'Workouts:'), 'Workouts: 3 logged, 136 min total, 860 kcal — 2 of them training sessions, the other a walk, commute or the like')
   assert.equal(week.stats.workouts, 3, 'the stored stat is unchanged: everything logged')

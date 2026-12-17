@@ -56,7 +56,7 @@ type HealthRow = Pick<HealthMetricsEntry,
   'date' | 'recovery_score' | 'strain' | 'sleep_total_min' | 'sleep_performance_pct'
   | 'sleep_deep_min' | 'sleep_rem_min' | 'body_fat_pct' | 'lean_body_mass_lbs' | 'steps' | 'sleep_start'
   | 'skin_temp_c' | 'whoop_resp_rate' | 'resp_rate' | 'whoop_rhr'>
-type WorkoutRow = Pick<WorkoutEntry, 'date' | 'workout_type' | 'duration_min' | 'calories' | 'avg_hr'> & { strain?: number | null }
+type WorkoutRow = Pick<WorkoutEntry, 'date' | 'workout_type' | 'duration_min' | 'calories' | 'avg_hr' | 'hr_zones'> & { strain?: number | null }
 
 const JOURNAL_COLS = `date, weight_lbs, bp_systolic, bp_diastolic, rhr, ${PREFERRED_HRV_SQL} AS hrv, peptides, sodas, water, food, notes`
 

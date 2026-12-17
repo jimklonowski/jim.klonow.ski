@@ -33,6 +33,17 @@ export function isStrengthType(type: string | null | undefined): boolean {
   return STRENGTH.test(type ?? '')
 }
 
+// Conditioning as the trackers file it: HealthKit's "Indoor Cycling", "Cycling", "Running",
+// "Rowing", "Elliptical", "Stair Climbing", "High Intensity Interval Training", "Hiking"; Whoop's
+// "spin", "running", "rowing", "hiit". A named list like STRENGTH: a session neither names (Yoga,
+// "Other", a typeless manual entry) is training of another kind, not cardio by default
+// (audit #44 item 86). Strength is read first, so a strength session is never also cardio.
+const CARDIO = /cycl|spin|bik|run|jog|row|swim|ellipt|stair|step|hiit|high intensity|cardio|hik|ski|skat|jump|kickbox|boxing|danc/i
+
+export function isCardioType(type: string | null | undefined): boolean {
+  return !isStrengthType(type) && CARDIO.test(type ?? '')
+}
+
 export interface SplitWorkout {
   date: string
   workout_type?: string | null

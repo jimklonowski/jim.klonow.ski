@@ -12,7 +12,7 @@ import { dayNutrition, fmtKcal, hasFullFigures, isWholeDay, type EstimateIndex, 
 import { fmtTargetRate, gapText, phaseOn, phaseRead, rateVerdictText, type PhaseIntent } from './phase.ts'
 import { sodaTotals } from './soda.ts'
 import { localClockOf, workoutStartMs } from './time.ts'
-import { isTrainingType } from './trainingSplit.ts'
+import { isCardioType, isStrengthType, isTrainingType } from './trainingSplit.ts'
 import { fmtRate, weighInsOf, weightTrend } from './weightTrend.ts'
 
 export interface ScoreJournalDay {
@@ -34,6 +34,8 @@ export interface ScoreWorkout {
   /** What it was ("Cycling", "Walking"): a commute or a walk is activity, not a session (trainingSplit.ts). */
   workout_type?: string | null
   duration_min?: number | null
+  /** Whoop's minutes in heart-rate zones 0–5 (a merged session carries them from its Whoop copy), or null. */
+  hr_zones?: number[] | null
 }
 
 export interface ScorecardInputs {
@@ -58,7 +60,7 @@ export interface ScorecardInputs {
 export type ScoreTone = 'ok' | 'warn' | 'muted'
 
 export interface ScoreRow {
-  key: 'weight' | 'intake' | 'phase' | 'protein' | 'training' | 'steps' | 'sleep' | 'soda' | 'caffeine' | 'water'
+  key: 'weight' | 'intake' | 'phase' | 'protein' | 'training' | 'zones' | 'steps' | 'sleep' | 'soda' | 'caffeine' | 'water'
   label: string
   /** The figure: "170.2 lb". */
   value: string
@@ -91,6 +93,41 @@ export function bedtimeMinutes(stamp: string | null | undefined): number | null 
   const mins = Number(m[1]) * 60 + Number(m[2])
   // Noon-anchored so 23:30 and 00:30 sit an hour apart, not 23 hours.
   return (mins + 12 * 60) % (24 * 60)
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/**
+ * The sessions by kind: "strength 2 (45 min) · cardio 3 (150 min)", with "other" for a session
+ * neither list names. Empty when no session is strength or cardio — a week of typeless manual
+ * entries would only say "other N" (audit #44 item 86).
+ */
+export function trainingKinds(sessions: readonly ScoreWorkout[]): string {
+  const kinds = [
+    { label: 'strength', of: sessions.filter(w => isStrengthType(w.workout_type)) },
+    { label: 'cardio', of: sessions.filter(w => isCardioType(w.workout_type)) }
+  ]
+  const named = kinds[0]!.of.length + kinds[1]!.of.length
+  if (!named) return ''
+  kinds.push({ label: 'other', of: sessions.filter(w => !isStrengthType(w.workout_type) && !isCardioType(w.workout_type)) })
+  return kinds.filter(k => k.of.length)
+    .map(k => `${k.label} ${k.of.length} (${Math.round(k.of.reduce((s, w) => s + (w.duration_min ?? 0), 0))} min)`)
+    .join(' · ')
+}
+
+/**
+ * Whoop's zone minutes over the sessions that carry them: the minutes in zones 1–5 (zone 0, under
+ * half of max, is not effort), and as three bands — zones 1–2, zone 3, zones 4–5 — with how many
+ * sessions that was: "180 in zones 1–2 · 42 in 3 · 9 in 4–5 · Whoop, on 4 of 5 sessions". Null when
+ * none carries zones.
+ */
+export function zoneBands(sessions: readonly ScoreWorkout[]): { minutes: number, detail: string } | null {
+  const zoned = sessions.filter(w => Array.isArray(w.hr_zones) && w.hr_zones.length === 6)
+  if (!zoned.length) return null
+  const sum = (zs: number[]) => Math.round(zoned.reduce((s, w) => s + zs.reduce((t, z) => t + (w.hr_zones![z] ?? 0), 0), 0))
+  const n = sessions.length
+  const of = zoned.length < n ? `on ${zoned.length} of ${plural(n, 'session')}` : n === 1 ? 'on the 1 session' : n === 2 ? 'on both sessions' : `on all ${n} sessions`
+  return { minutes: sum([1, 2, 3, 4, 5]), detail: `${sum([1, 2])} in zones 1–2 · ${sum([3])} in 3 · ${sum([4, 5])} in 4–5 · Whoop, ${of}` }
 }
 
 const stdev = (xs: number[]) => {
@@ -188,7 +225,9 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
 
   // --- training: sessions, not every logged activity. A commute, a walk or a stretch is on the
   // workouts list too; counted here, a week of bike commutes read as a week of training (the
-  // same rule as the training-day split, trainingSplit.ts). What was left out is said.
+  // same rule as the training-day split, trainingSplit.ts). What was left out is said. The sessions
+  // by kind ride in the detail; Whoop's zone minutes are a row of their own under it, only when a
+  // session carries them (audit #44 item 86 — in the detail they made an eight-line run-on).
   const logged = inWeek(i.workouts)
   const sessions = logged.filter(w => isTrainingType(w.workout_type))
   const other = logged.length - sessions.length
@@ -199,11 +238,14 @@ export function weeklyScorecard(i: ScorecardInputs): ScoreRow[] {
     label: 'Training',
     value: `${sessions.length} session${sessions.length === 1 ? '' : 's'}`,
     detail: [
-      sessions.length ? `${minutes} min across ${activeDays} day${activeDays === 1 ? '' : 's'}` : 'none logged',
+      sessions.length ? `${minutes} min across ${plural(activeDays, 'day')}` : 'none logged',
+      trainingKinds(sessions),
       other ? `${other} walk${other === 1 ? '' : 's'}, commute${other === 1 ? '' : 's'} or the like not counted` : ''
     ].filter(Boolean).join(' · '),
     tone: sessions.length ? 'ok' : 'warn'
   })
+  const zones = zoneBands(sessions)
+  if (zones) rows.push({ key: 'zones', label: 'HR zones', value: `${zones.minutes} min`, detail: zones.detail, tone: 'muted' })
 
   // --- steps ---
   const steps = health.map(h => h.steps).filter((v): v is number => typeof v === 'number' && v > 0)
