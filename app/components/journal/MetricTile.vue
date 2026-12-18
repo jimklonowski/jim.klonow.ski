@@ -1,6 +1,7 @@
 <template>
   <component
     :is="expandable ? 'button' : to ? 'NuxtLink' : 'div'"
+    v-bind="$attrs"
     :to="to"
     :type="expandable ? 'button' : undefined"
     :aria-haspopup="expandable ? 'dialog' : undefined"
@@ -89,6 +90,10 @@
 import { placeAnnotations } from '#shared/utils/chartAnnotations'
 import type { ChartAnnotation } from '#shared/utils/chartAnnotations'
 import { CHART_ACCENT } from '~/utils/chartTheme'
+
+// Two roots (the tile and its dialog): a class or data attribute a page passes — the DRIVERS grid's
+// row start (audit #44 item 87) — goes on the tile, not nowhere.
+defineOptions({ inheritAttrs: false })
 
 // One bordered metric tile: label + unit on the left, latest value on the right, and a bare
 // line beneath. Used for both chart groups on /journal/trends and the vital tiles on the hub.

@@ -239,10 +239,12 @@
         </p>
       </section>
 
-      <!-- Drivers: a cause beside its effect — sodium and the next morning's systolic, caffeine
-           after 14:00 and that night's sleep (shared/utils/drivers.ts). Each effect is charted
-           on its cause's day, so a pair of tiles lines up; the lines beneath compare the two
-           groups of days once each holds enough of them. -->
+      <!-- Drivers: a cause beside its effect — sodium and the next morning's systolic and weight
+           against its trend, caffeine after 14:00 and that night's sleep, Whoop strain and the
+           next morning's HRV (shared/utils/drivers.ts). Each effect is charted on its cause's
+           day, so a group of tiles lines up; a group that would not fit the rest of a row starts
+           the next one. The lines beneath compare the two groups of days once each holds enough
+           of them. -->
       <section
         v-if="driverTiles.length || driverLines.length"
         data-drivers
@@ -261,6 +263,7 @@
           <JournalMetricTile
             v-for="tile in driverTiles"
             :key="tile.key"
+            :class="tile.start"
             :label="tile.label"
             :unit="tile.unit"
             :value="tile.value"
@@ -401,7 +404,7 @@ import { cycleAnnotations, eventAnnotations, placeAnnotations, ruleAnnotations }
 import { BP_DIASTOLIC_STAGE1, BP_SYSTOLIC_BANDS, bpGoal, bpWeekAverage } from '#shared/utils/bloodPressure'
 import { cycleEnd, isTentative } from '#shared/utils/cycles'
 import { LATE_CAFFEINE_HOUR, lateCaffeineMg } from '#shared/utils/drinks'
-import { MIN_GROUP, caffeinePoints, median, sleepByNight, sodiumPoints, splitAt, wholeDaySodium } from '#shared/utils/drivers'
+import { MIN_GROUP, caffeinePoints, median, sleepByNight, sodiumPoints, sodiumWeightPoints, splitAt, strainHrvPoints, weightResiduals, wholeDaySodium } from '#shared/utils/drivers'
 import { ENERGY_WINDOW_DAYS, appleExpenditure, dexaCalibration, energyBalance, pricePerLb, scanPeriodBalance } from '#shared/utils/energyBalance'
 import { balanceLines, leftOutText, phaseLines as phaseLinesOf, wholeDayIntake } from '#shared/utils/energyWords'
 import {
@@ -845,16 +848,21 @@ const splitLine = computed(() => {
 
 // --- drivers group ---
 // One row per journal day in range. The effect sits on its CAUSE's day: `sys_next` is the next
-// day's systolic, `sleep_night` the sleep of the night that followed — so the tiles of a pair
-// share an x axis. Sodium is charted only for a whole-figure day (wholeDaySodium); a floor is
-// not a figure.
-const DRIVER_FIELDS = ['sodium_mg', 'sys_next', 'late_caffeine_mg', 'sleep_night']
-// The two fields of each pair: both of a pair's tiles are trimmed to the days EITHER has a
-// reading (MetricTile `spanKeys`), so they draw the same span and line up day for day.
-const SODIUM_PAIR = ['sodium_mg', 'sys_next']
+// day's systolic, `wt_resid_next` the next morning's weigh-in less the trend before it,
+// `sleep_night` the sleep of the night that followed, `hrv_next` the next morning's HRV — so the
+// tiles of a group share an x axis. Sodium is charted only for a whole-figure day
+// (wholeDaySodium); a floor is not a figure.
+const DRIVER_FIELDS = ['sodium_mg', 'sys_next', 'wt_resid_next', 'late_caffeine_mg', 'sleep_night', 'strain_day', 'hrv_next']
+// The fields of each group: a group's tiles are trimmed to the days ANY of them has a reading
+// (MetricTile `spanKeys`), so they draw the same span and line up day for day.
 const CAFFEINE_PAIR = ['late_caffeine_mg', 'sleep_night']
+const STRAIN_PAIR = ['strain_day', 'hrv_next']
 const nightSleep = computed(() => sleepByNight(healthEntries.value))
 const systolicByDay = computed(() => new Map(entries.value.flatMap(e => (e.bp_systolic != null ? [[e.date, e.bp_systolic] as const] : []))))
+// Over the whole history, like the weight tile's trend: a range's first morning has the trend before it.
+const residualByDay = computed(() => weightResiduals(weightTrendAll.value.points))
+const hrvByDay = computed(() => new Map(entries.value.flatMap(e => (e.hrv != null && e.hrv > 0 ? [[e.date, e.hrv] as const] : []))))
+const strainByDay = computed(() => new Map(healthEntries.value.flatMap(h => (h.strain != null ? [[h.date, h.strain] as const] : []))))
 
 const driverRaw = computed(() =>
   inRange(entries.value).map(e => ({
@@ -862,9 +870,13 @@ const driverRaw = computed(() =>
     day: e.date,
     sodium_mg: wholeDaySodium(e, estimateIndex.value),
     sys_next: systolicByDay.value.get(shiftDays(e.date, 1)) ?? null,
+    wt_resid_next: residualByDay.value.get(shiftDays(e.date, 1)) ?? null,
     // A day still under way has not had its late caffeine yet.
     late_caffeine_mg: e.date < today.value ? lateCaffeineMg(e.sodas, estimateIndex.value.drinks) : null,
-    sleep_night: nightSleep.value.get(e.date) ?? null
+    sleep_night: nightSleep.value.get(e.date) ?? null,
+    // Today's strain is still building.
+    strain_day: e.date < today.value ? strainByDay.value.get(e.date) ?? null : null,
+    hrv_next: hrvByDay.value.get(shiftDays(e.date, 1)) ?? null
   }))
 )
 const driverRows = computed(() => smoothRows(driverRaw.value, DRIVER_FIELDS))
@@ -872,22 +884,49 @@ const driverRows = computed(() => smoothRows(driverRaw.value, DRIVER_FIELDS))
 const driverTiles = computed(() => {
   const rows = driverRows.value
   const has = (field: string) => rows.filter(r => (r as Record<string, unknown>)[field] != null).length >= 2
-  const tiles: Array<{ key: string, pair: string[], label: string, unit: string, value: string, series: Array<{ key: string, name: string, color: string }>, connect?: boolean, format?: (v: number) => string }> = []
-  // A pair is shown whole or not at all: the cause without its effect is just another tile.
-  if (has('sodium_mg') && has('sys_next')) {
-    tiles.push(
-      { key: 'sodium_mg', pair: SODIUM_PAIR, label: 'Sodium', unit: 'mg/day · whole days', value: fmtKcal(latest(rows, 'sodium_mg') ?? 0), series: [{ key: 'sodium_mg', name: 'sodium', color: CHART_WARN }], connect: true },
-      { key: 'sys_next', pair: SODIUM_PAIR, label: 'Systolic', unit: 'mmHg · next morning', value: fmt(latest(rows, 'sys_next')), series: [{ key: 'sys_next', name: 'sys, next day', color: CHART_DANGER }], connect: true }
-    )
+  type Tile = { key: string, pair: string[], label: string, unit: string, value: string, series: Array<{ key: string, name: string, color: string }>, connect?: boolean, format?: (v: number) => string, start?: string }
+  const groups: Tile[][] = []
+  // A group is shown whole or not at all: the cause without an effect is just another tile.
+  // Sodium carries whichever of its two effects has readings.
+  const sodiumEffects = (['sys_next', 'wt_resid_next'] as const).filter(has)
+  if (has('sodium_mg') && sodiumEffects.length) {
+    const pair = ['sodium_mg', ...sodiumEffects]
+    const residual = latest(rows, 'wt_resid_next')
+    groups.push([
+      { key: 'sodium_mg', pair, label: 'Sodium', unit: 'mg/day · whole days', value: fmtKcal(latest(rows, 'sodium_mg') ?? 0), series: [{ key: 'sodium_mg', name: 'sodium', color: CHART_WARN }], connect: true },
+      ...(sodiumEffects.includes('sys_next') ? [{ key: 'sys_next', pair, label: 'Systolic', unit: 'mmHg · next morning', value: fmt(latest(rows, 'sys_next')), series: [{ key: 'sys_next', name: 'sys, next day', color: CHART_DANGER }], connect: true }] : []),
+      ...(sodiumEffects.includes('wt_resid_next') ? [{ key: 'wt_resid_next', pair, label: 'Weight vs trend', unit: 'lb · next morning', value: residual == null ? '—' : signed(residual), series: [{ key: 'wt_resid_next', name: 'weight − trend, next day', color: CHART_ACCENT }], connect: true, format: (v: number) => signed(v) }] : [])
+    ])
   }
   if (has('late_caffeine_mg') && has('sleep_night') && rows.some(r => (r.late_caffeine_mg ?? 0) > 0)) {
     const sleep = latest(rows, 'sleep_night')
-    tiles.push(
+    groups.push([
       { key: 'late_caffeine_mg', pair: CAFFEINE_PAIR, label: 'Late caffeine', unit: `mg after ${LATE_CAFFEINE_HOUR}:00`, value: fmt(latest(rows, 'late_caffeine_mg')), series: [{ key: 'late_caffeine_mg', name: 'late caffeine', color: CHART_EMBER }] },
       { key: 'sleep_night', pair: CAFFEINE_PAIR, label: 'Sleep', unit: 'that night', value: sleep == null ? '—' : formatDuration(sleep), series: [{ key: 'sleep_night', name: 'sleep', color: CHART_INDIGO }], format: formatDuration }
-    )
+    ])
   }
-  return tiles
+  if (has('strain_day') && has('hrv_next')) {
+    groups.push([
+      { key: 'strain_day', pair: STRAIN_PAIR, label: 'Strain', unit: 'Whoop · the day', value: fmt(latest(rows, 'strain_day'), 1), series: [{ key: 'strain_day', name: 'strain', color: CHART_WARN }] },
+      { key: 'hrv_next', pair: STRAIN_PAIR, label: 'HRV', unit: 'ms · next morning', value: fmt(latest(rows, 'hrv_next')), series: [{ key: 'hrv_next', name: 'HRV, next day', color: CHART_INDIGO }] }
+    ])
+  }
+  // The grid is 2 columns from sm and 4 from xl. A group that would not fit what is left of a row
+  // starts the next one, so a pair is never split across rows by the three-tile sodium group.
+  const breaks = (cols: number) => {
+    let pos = 0
+    return groups.map((g) => {
+      const col = pos % cols
+      const brk = col !== 0 && col + g.length > cols
+      pos += (brk ? cols - col : 0) + g.length
+      return brk
+    })
+  }
+  const sm = breaks(2)
+  const xl = breaks(4)
+  return groups.flatMap((g, i) => g.map((t, j) => (j === 0 && (sm[i] || xl[i])
+    ? { ...t, start: [sm[i] ? 'sm:col-start-1' : '', xl[i] ? 'xl:col-start-1' : 'xl:col-start-auto'].filter(Boolean).join(' ') }
+    : t)))
 })
 
 // The comparisons, over the days in range. Sodium splits at the range's own median (most days
@@ -906,6 +945,16 @@ const driverLines = computed(() => {
     lines.push({ key: 'sodium', head: 'Sodium → next-morning systolic:', text })
   }
 
+  // The same sodium, against how far the next morning's weigh-in sits from the trend (item 87).
+  const weight = sodiumWeightPoints(days, estimateIndex.value, residualByDay.value)
+  if (weight.length) {
+    const s = splitAt(weight, median(weight.map(p => p.x)) ?? 0)
+    const text = s.enough
+      ? `${signed(s.above.mean!)} lb against the trend after days above ${fmtKcal(s.threshold)} mg (${n(s.above.n)}), ${signed(s.below.mean!)} after days at or below (${n(s.below.n)}) · ${signed(s.diff!)} lb.`
+      : `${n(weight.length)} pair a whole sodium figure with a weigh-in the next morning — ${MIN_GROUP} on each side of the median are needed to compare.`
+    lines.push({ key: 'sodium-weight', head: 'Sodium → next-morning weight vs trend:', text })
+  }
+
   const caffeine = caffeinePoints(days.filter(e => e.date < today.value), healthEntries.value, estimateIndex.value)
   if (caffeine.some(p => p.x > 0)) {
     const s = splitAt(caffeine, 0)
@@ -914,11 +963,23 @@ const driverLines = computed(() => {
       : `${n(s.above.n)} with any and ${n(s.below.n)} without have a night on file — ${MIN_GROUP} of each are needed to compare.`
     lines.push({ key: 'caffeine', head: `Caffeine after ${LATE_CAFFEINE_HOUR}:00 → that night's sleep:`, text })
   }
+
+  // A day's strain against the next morning's HRV, split at the range's median strain (item 87).
+  const strain = strainHrvPoints(inRange(healthEntries.value).filter(h => h.date < today.value), entries.value)
+  if (strain.length) {
+    const s = splitAt(strain, median(strain.map(p => p.x)) ?? 0)
+    const text = s.enough
+      ? `${Math.round(s.above.mean!)} ms after days above strain ${s.threshold.toFixed(1)} (${n(s.above.n)}), ${Math.round(s.below.mean!)} after days at or below (${n(s.below.n)}) · ${signed(s.diff!, 0)} ms.`
+      : `${n(strain.length)} pair a day's strain with the next morning's HRV — ${MIN_GROUP} on each side of the median are needed to compare.`
+    lines.push({ key: 'strain', head: 'Whoop strain → next-morning HRV:', text })
+  }
   return lines
 })
 
+// Signed by the ROUNDED figure: −0.04 reads "0.0", not "−0.0".
 function signed(v: number, digits = 1) {
-  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`
+  const r = Number(v.toFixed(digits))
+  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r).toFixed(digits)}`
 }
 
 // --- health group ---
