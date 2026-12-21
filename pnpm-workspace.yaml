@@ -16,7 +16,7 @@ allowBuilds:
 # whole tree. These used to be literal versions and drifted (vue 3.5.43 over @vue/* 3.5.41,
 # plus a stray vue 3.5.42 copy).
 catalog:
-  vue: &vue 3.5.47
+  vue: &vue 3.5.48
 
 minimumReleaseAgeExclude:
   - '@nuxt/ui@4.13.3'
@@ -58,16 +58,16 @@ overrides:
 
   # One copy of each
   tslib: 2.8.1
-  vue: 3.5.47
-  '@vue/shared': 3.5.47
-  '@vue/reactivity': 3.5.47
-  '@vue/runtime-core': 3.5.47
-  '@vue/runtime-dom': 3.5.47
-  '@vue/server-renderer': 3.5.47
-  '@vue/compiler-core': 3.5.47
-  '@vue/compiler-dom': 3.5.47
-  '@vue/compiler-sfc': 3.5.47
-  '@vue/compiler-ssr': 3.5.47
+  vue: 3.5.48
+  '@vue/shared': 3.5.48
+  '@vue/reactivity': 3.5.48
+  '@vue/runtime-core': 3.5.48
+  '@vue/runtime-dom': 3.5.48
+  '@vue/server-renderer': 3.5.48
+  '@vue/compiler-core': 3.5.48
+  '@vue/compiler-dom': 3.5.48
+  '@vue/compiler-sfc': 3.5.48
+  '@vue/compiler-ssr': 3.5.48
 
   # @unhead/vue pins unhead exactly, but nuxt asks for a caret range and pnpm keeps whatever is locked,
   # so a bump of one left unhead 3.5.4 beside 3.5.5. Check `pnpm view nuxt@<ver> dependencies.unhead`
