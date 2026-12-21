@@ -1,9 +1,16 @@
-// public/models/body.glb, fetched, parsed and baked to metres ONCE per page load. The DEXA page
+// app/assets/models/body.glb, fetched, parsed and baked to metres ONCE per page load. The DEXA page
 // remounts LabsBodyMesh on every 3D/FLAT switch (`:key="bodyView"`) and the home page mounts it
 // when it scrolls into reach, and each mount used to download the file and bake it again (audit
 // #42 item 42). A mount takes a clone of the baked geometry, so it still owns and disposes its
 // own copy with its renderer; the shared one stays for the next mount.
+//
+// The file is a build asset, not a public one (audit #44 item 90): imported by URL, Vite emits it
+// as /_nuxt/body.<content hash>.glb, which the /_nuxt/* rule caches for a year as immutable. At
+// the fixed /models/body.glb it carried no cache header, so every page load asked the server
+// whether its 644 KB had changed; and with a long cache on a fixed name, a mesh rebuilt after a
+// new scan would not have reached a browser that held the old one.
 import type { BufferGeometry } from 'three'
+import bodyUrl from '~/assets/models/body.glb?url'
 
 /** What scripts/body/build-body-glb.mjs writes into the mesh's extras. */
 export interface BodyExtras {
@@ -34,7 +41,7 @@ export function loadBodyModel(): Promise<BodyModel> {
 async function load(): Promise<BodyModel> {
   const THREE = await import('three')
   const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
-  const gltf = await new GLTFLoader().loadAsync('/models/body.glb')
+  const gltf = await new GLTFLoader().loadAsync(bodyUrl)
   gltf.scene.updateMatrixWorld(true)
   const source = gltf.scene.getObjectByProperty('type', 'Mesh') as InstanceType<typeof THREE.Mesh> | undefined
   if (!source) throw new Error('body.glb has no mesh')

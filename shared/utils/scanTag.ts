@@ -1,4 +1,4 @@
-// An opaque tag for a DEXA scan date, for the body mesh's extras. public/models/body.glb is a
+// An opaque tag for a DEXA scan date, for the body mesh's extras. app/assets/models/body.glb is a
 // static asset served without a session, so the dates of the scans it was built from stay out of
 // it: the build script (scripts/body/build-body-glb.mjs) writes tags, and the viewer
 // (app/components/labs/BodyMesh.vue) matches the tag of each scan on screen against them to

@@ -1,6 +1,6 @@
 // Turns MakeHuman OBJ exports into the DEXA page's body mesh.
 //
-//   node scripts/body/build-body-glb.mjs <base.obj> <base-date> [<alt.obj> <alt-date>] [--out public/models/body.glb]
+//   node scripts/body/build-body-glb.mjs <base.obj> <base-date> [<alt.obj> <alt-date>] [--out app/assets/models/body.glb]
 //
 // The base body (the latest scan's proportions) becomes the mesh; an optional earlier body with
 // the SAME topology — every MakeHuman export shares the base mesh's 13,380 vertices — becomes a
@@ -277,7 +277,7 @@ function bandOf(region, y, lm) {
 async function main() {
   const args = process.argv.slice(2)
   const outIdx = args.indexOf('--out')
-  const out = outIdx >= 0 ? args.splice(outIdx, 2)[1] : 'public/models/body.glb'
+  const out = outIdx >= 0 ? args.splice(outIdx, 2)[1] : 'app/assets/models/body.glb'
   const [baseFile, baseDate, altFile, altDate] = args
   if (!baseFile || !baseDate) {
     console.error('usage: node scripts/body/build-body-glb.mjs <base.obj> <YYYY-MM-DD> [<alt.obj> <YYYY-MM-DD>] [--out file.glb]')

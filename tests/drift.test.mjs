@@ -230,3 +230,19 @@ test('the workout row has a column for every figure, each sized by its text', ()
   assert.deepEqual(tracks.filter(t => /px$/.test(t)), [], 'sized in ch (or fr), so the columns follow the text size')
   for (const stat of stats) assert.ok(hasClass(stat, 'whitespace-nowrap'), 'a figure never wraps inside its column')
 })
+
+// The body mesh is a build asset (audit #44 item 90): imported by URL so Vite names it by its
+// content under /_nuxt/, which is cached for good. Back in public/ it would be a fixed name with
+// no cache header — or, cached, a rebuilt mesh that never reaches a browser holding the old one.
+test('the body mesh is loaded by a content-hashed URL, not from a fixed public path', () => {
+  assert.ok(existsSync(new URL('app/assets/models/body.glb', root)), 'the mesh is among the build assets')
+  assert.equal(existsSync(new URL('public/models/body.glb', root)), false, 'and not also in public/')
+  const loader = read('app/utils/bodyGlb.ts')
+  assert.match(loader, /import bodyUrl from '~\/assets\/models\/body\.glb\?url'/)
+  assert.match(loader, /loadAsync\(bodyUrl\)/)
+  const fixed = [...files('app', /\.(vue|ts)$/), ...files('shared', /\.ts$/)].filter(([, src]) => /['"`]\/models\/body\.glb/.test(src)).map(([path]) => path)
+  assert.deepEqual(fixed, [], 'nothing asks for the old fixed URL')
+  assert.match(read('scripts/body/build-body-glb.mjs'), /: 'app\/assets\/models\/body\.glb'/, 'a rebuild writes where the app reads')
+  // As a build asset it would be prefetched on every page whose chunk names it; the config says no.
+  assert.match(read('nuxt.config.ts'), /'build:manifest'[\s\S]{0,200}endsWith\('\.glb'\)\) resource\.prefetch = false/, 'the mesh is not prefetched')
+})

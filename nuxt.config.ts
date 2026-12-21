@@ -216,6 +216,19 @@ export default defineNuxtConfig({
     }
   },
 
+  hooks: {
+    // The body mesh is a build asset now (app/utils/bodyGlb.ts, audit #44 item 90), and Nuxt
+    // writes a rel="prefetch" link for every asset of a page's chunks: 629 KB fetched on home
+    // whether or not the body tile is ever scrolled to — nine times everything else home
+    // prefetches, and without three.js, which is not prefetched. The mesh loads when the tile
+    // mounts, as before.
+    'build:manifest': (manifest) => {
+      for (const resource of Object.values(manifest)) {
+        if (resource.file.endsWith('.glb')) resource.prefetch = false
+      }
+    }
+  },
+
   aiReady: false,
 
   // Charts are Nuxt UI's Chart (TanStack Charts) behind app/components/AreaChart.vue and

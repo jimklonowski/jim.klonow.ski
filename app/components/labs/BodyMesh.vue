@@ -3,7 +3,7 @@ import type { DexaEntry } from '~/composables/useDexaEntries'
 import { scanTag } from '#shared/utils/scanTag'
 import { DEXA_NOISE, deltaInfo, type Delta } from '~/utils/dexaDeltas'
 
-// The scan on a body: public/models/body.glb (a CC0 MakeHuman mesh sized to Jim's numbers, built
+// The scan on a body: app/assets/models/body.glb (a CC0 MakeHuman mesh sized to Jim's numbers, built
 // by scripts/body/build-body-glb.mjs) rendered with a phosphor scan-line shader — a screen-space
 // raster whose brightness carries each DEXA region's fat %, a green rim, the scanner's ROI lines
 // (band edges and the shoulder, chin and hip cuts) as green rules, and a sweeping beam. Regions
