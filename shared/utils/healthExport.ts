@@ -10,7 +10,9 @@
 // day's longest session (sleepSession below). The readings the watch samples all day or night
 // (gait, walking heart rate, cardio recovery, breathing disturbances — migration 0027) are the
 // MEAN of the date's points, so the day's figure is the same whatever the export interval.
-// Units follow the phone's settings, so each branch converts what it might be sent.
+// Units follow the phone's settings, so each branch converts what it might be sent. A metric
+// name the switch does not read is not dropped without trace: it comes back in `ignored`, which
+// the webhook keeps (migration 0028) and /tools/import lists (audit #44 item 89).
 //
 // Relative imports carry an explicit .ts: tests load this under Node's native type stripping.
 import type { Vitals } from './vitalsUpsert.ts'
@@ -71,6 +73,33 @@ export interface ParsedHealthExport {
   healthByDate: Record<string, HealthMetricsIn>
   /** Each date's first blood-pressure session, reading by reading (see bpRefinement). */
   bpSessions: Record<string, BpSessionReadings>
+  /** The metrics nothing here reads, by the name Health Auto Export sent: units, points, newest date. */
+  ignored: Record<string, IgnoredMetric>
+}
+
+/** A row of ignored_health_metrics (migration 0028), as /api/health-metrics/ignored lists it. */
+export interface IgnoredMetricRow {
+  name: string
+  units: string | null
+  first_seen: string
+  last_seen: string
+  deliveries: number
+  points: number
+  latest_date: string | null
+}
+
+/** "environmental_audio_exposure" → "Environmental audio exposure", near the name the app lists it under. */
+export function ignoredMetricLabel(name: string): string {
+  const words = name.replace(/[_-]+/g, ' ').trim()
+  return words ? words[0]!.toUpperCase() + words.slice(1) : name
+}
+
+export interface IgnoredMetric {
+  units: string | null
+  /** Points with a well-formed date. */
+  points: number
+  /** The newest of their dates, YYYY-MM-DD. */
+  latest: string
 }
 
 const LBS_PER_KG = 2.20462
@@ -271,6 +300,7 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
   /** Each date's points of the fields that are a day's mean (MEAN_DECIMALS). */
   const meanPoints: Record<string, Partial<Record<MeanField, number[]>>> = {}
   const fractions = percentsAreFractions(metrics)
+  const ignored: Record<string, IgnoredMetric> = {}
 
   for (const metric of metrics) {
     const { name, units, data } = metric
@@ -410,6 +440,13 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
         case 'walking_double_support_percentage':
           if (qty != null) sample('walking_double_support_pct', qty <= 1 ? qty * 100 : qty)
           break
+
+        // Nothing reads it: kept by name, so the owner can see what the automation sends for nothing.
+        default: {
+          const seen = (ignored[name] ??= { units: units?.trim() || null, points: 0, latest: dateStr })
+          seen.points++
+          if (dateStr > seen.latest) seen.latest = dateStr
+        }
       }
     }
   }
@@ -440,5 +477,14 @@ export function parseHealthExport(metrics: HealthExportMetric[]): ParsedHealthEx
     if (dia != null) v.bp_diastolic = dia
     bpSessions[date] = { sys: bpSessionValues(points.sys), dia: bpSessionValues(points.dia) }
   }
-  return { byDate, healthByDate, bpSessions }
+  return { byDate, healthByDate, bpSessions, ignored }
+}
+
+/**
+ * Whether the parser reads a metric of this name — asked of the parser itself, so the answer
+ * can never drift from its switch. The ignored list uses it to drop a name a later version
+ * started reading.
+ */
+export function isReadHealthMetric(name: string): boolean {
+  return !(name in parseHealthExport([{ name, data: [{ date: '2000-01-01' }] }]).ignored)
 }

@@ -172,6 +172,18 @@ CREATE TABLE IF NOT EXISTS workouts (
 );
 CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date);
 
+-- Migration 0028: the Health Auto Export metric names the webhook does not read, one row per name
+-- (audit #44 item 89); listed on /tools/import.
+CREATE TABLE IF NOT EXISTS ignored_health_metrics (
+  name TEXT PRIMARY KEY,       -- exactly as Health Auto Export sent it ("environmental_audio_exposure")
+  units TEXT,                  -- as last sent; NULL when it carried none
+  first_seen TEXT NOT NULL,    -- ISO instant of the first delivery that carried it
+  last_seen TEXT NOT NULL,     -- ISO instant of the latest
+  deliveries INTEGER NOT NULL DEFAULT 1,
+  points INTEGER NOT NULL DEFAULT 0,  -- dated points over every delivery
+  latest_date TEXT             -- the newest point's date, YYYY-MM-DD
+);
+
 -- Single-row OAuth state for the Whoop connection. `revoked` is set when Whoop rejects the saved
 -- refresh token: the row is kept (rather than deleted) so /api/whoop/status can explain why
 -- syncing stopped instead of silently reporting "connected" while every nightly run fails.

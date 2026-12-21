@@ -78,7 +78,7 @@ export default defineEventHandler(async (event) => {
   // The per-date vitals and health metrics, every unit converted (shared/utils/healthExport.ts,
   // tested) — including the steps, energies, respiratory rate, SpO2, waist, water and the sleep
   // start/end stamps the webhook used to drop (audit #43 item 56).
-  const { byDate, healthByDate, bpSessions } = parseHealthExport(metrics)
+  const { byDate, healthByDate, bpSessions, ignored } = parseHealthExport(metrics)
 
   const workouts: Workout[] = []
   for (const w of workoutsIn) {
@@ -125,7 +125,9 @@ export default defineEventHandler(async (event) => {
   // Refused whole, before anything is written, rather than failing partway through every retry.
   // A date with a multi-reading cuff session may cost one more statement (the BP correction).
   const bpCorrections = Object.values(bpSessions).filter(s => s.sys.length > 1).length
-  const statementCount = vitalDates.length + Math.ceil(vitalDates.length / 90) + bpCorrections + metricStatements.length + workouts.length * 2
+  // The metric names nothing reads, kept for /tools/import (audit #44 item 89): a few names a statement.
+  const ignoredStatements = ignoredMetricStatements(db, ignored, new Date().toISOString())
+  const statementCount = vitalDates.length + Math.ceil(vitalDates.length / 90) + bpCorrections + metricStatements.length + workouts.length * 2 + ignoredStatements.length
   if (statementCount > MAX_DELIVERY_STATEMENTS) {
     throw createError({
       statusCode: 413,
@@ -172,6 +174,11 @@ export default defineEventHandler(async (event) => {
 
   await upsertWorkouts(db, workouts)
 
+  // Best effort: a note of what was ignored must never fail the delivery that carried the data.
+  if (ignoredStatements.length) {
+    await runBatched(db, ignoredStatements, BATCH_SIZE).catch((err: unknown) => logError('health-webhook', 'recording ignored metrics failed', errorMessage(err)))
+  }
+
   // A workout moves the day's Whoop strain, and Whoop has no webhook for strain: when this
   // delivery carries a recent session and the Whoop account is connected, re-read the open cycle
   // so the home page's strain follows the workout (Jim, 2026-10-21: disc golf on the page, strain
@@ -197,6 +204,7 @@ export default defineEventHandler(async (event) => {
     updated: updated.length,
     healthMetrics: healthMetricsTouched,
     workouts: workouts.length,
+    ignored: Object.keys(ignored).sort(),
     strain,
     dates: [...created, ...updated].sort()
   }

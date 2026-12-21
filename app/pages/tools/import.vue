@@ -306,6 +306,62 @@
             </div>
           </li>
         </ol>
+
+        <!-- What the deliveries carry that nothing reads (audit #44 item 89): the webhook keeps
+             each such name (migration 0028); a name the parser later learns drops off by itself. -->
+        <div
+          class="mt-4 pt-3 border-t border-line-soft"
+          data-ignored-metrics
+        >
+          <TuiHeader
+            :label="`SENT, NOT READ${ignoredRows.length ? ` · ${ignoredRows.length}` : ''}`"
+            :dashes="4"
+          >
+            <span class="hidden sm:inline text-label text-muted normal-case">from the deliveries so far</span>
+          </TuiHeader>
+          <p
+            v-if="ignoredError"
+            class="mt-2 text-small text-warn flex flex-wrap items-baseline gap-x-3 gap-y-1"
+          >
+            The list of unread metrics didn't load.
+            <button
+              type="button"
+              class="tui-btn"
+              @click="refreshIgnored()"
+            >
+              ⟳ RETRY
+            </button>
+          </p>
+          <p
+            v-else-if="ignoredData && !ignoredRows.length"
+            class="mt-2 text-small text-muted"
+          >
+            Every metric the deliveries have carried is read.
+          </p>
+          <template v-else-if="ignoredRows.length">
+            <p class="mt-2 text-small text-muted leading-[1.6]">
+              Health Auto Export sends these and nothing here reads them. Untick them in the automation to make each delivery smaller, or ask for one to be read.
+            </p>
+            <UTable
+              :data="ignoredRows"
+              :columns="IGNORED_COLUMNS"
+              class="mt-2 border border-line-soft"
+              :ui="{ td: 'text-small', tbody: '[&>tr:nth-child(even)]:bg-transparent' }"
+            >
+              <template #name-cell="{ row }">
+                <span class="text-hi whitespace-normal">{{ ignoredMetricLabel(row.original.name) }}</span>
+                <span class="block text-meta text-faint whitespace-normal wrap-anywhere">{{ row.original.name }}{{ row.original.units ? ` · ${row.original.units}` : '' }}</span>
+              </template>
+              <template #points-cell="{ row }">
+                <span class="tabular-nums">{{ row.original.points.toLocaleString('en-US') }}</span>
+                <span class="block text-meta text-faint">{{ row.original.deliveries }} deliver{{ row.original.deliveries === 1 ? 'y' : 'ies' }}</span>
+              </template>
+              <template #latest-cell="{ row }">
+                <span class="tabular-nums whitespace-nowrap">{{ row.original.latest_date ? formatDate(row.original.latest_date) : '—' }}</span>
+              </template>
+            </UTable>
+          </template>
+        </div>
       </section>
     </div>
   </div>
@@ -314,6 +370,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import { blankEntry } from '~/data/journal'
+import { ignoredMetricLabel, type IgnoredMetricRow } from '#shared/utils/healthExport'
 
 useSeoMeta({ title: 'Tools · Data Import' })
 
@@ -331,6 +388,17 @@ const METRICS = [
 ]
 
 const RIGHT = { class: { th: 'text-right', td: 'text-right' } }
+
+// The metrics the webhook received and does not read (audit #44 item 89). Client-only: the page
+// is the owner's, and the list is a footnote to the setup steps.
+const { data: ignoredData, error: ignoredError, refresh: refreshIgnored } = useListResource<IgnoredMetricRow[]>('/tools/import/ignored', '/api/health-metrics/ignored', { label: 'unread metrics', clientOnly: true })
+const ignoredRows = computed(() => ignoredData.value ?? [])
+const IGNORED_COLUMNS: TableColumn<IgnoredMetricRow>[] = [
+  // The units ride under the name: a fourth column pushed Points and Latest off a phone.
+  { accessorKey: 'name', header: 'Metric' },
+  { accessorKey: 'points', header: 'Points', meta: RIGHT },
+  { id: 'latest', accessorKey: 'latest_date', header: 'Latest', meta: RIGHT }
+]
 const PREVIEW_COLUMNS: TableColumn<ParsedRow>[] = [
   { id: 'select', meta: { class: { th: 'w-8' } } },
   { id: 'date', header: 'Date' },
