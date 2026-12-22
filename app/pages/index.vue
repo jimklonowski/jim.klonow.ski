@@ -258,7 +258,10 @@
       />
     </section>
 
-    <section class="bg-bg px-6 pt-4 pb-5 min-w-0">
+    <!-- A container, for the trend tiles: this column is 440px in a 1280px window and 1100px in
+         a 1920px one, so what fits across is asked of the column (HomeFlaggedMarkers has the
+         whole reason, and its blocks each do the same). -->
+    <section class="@container bg-bg px-6 pt-4 pb-5 min-w-0">
       <HomeFlaggedMarkers
         id="tour-flagged"
         :flagged="flagged"
@@ -307,22 +310,23 @@
         fill
         class="mt-5"
       />
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-2.5">
+      <!-- A column each from 33em. In a narrow tile a long label ("WEIGHT lbs · trend") takes two
+           lines, so the line is pinned to the tile's foot and the three still share a baseline. -->
+      <div class="grid grid-cols-1 @[33em]:grid-cols-3 gap-2.5 mt-2.5">
         <NuxtLink
           v-for="t in trends"
           :key="t.label"
           to="/journal/trends"
           :aria-label="`${t.label} — open 90-day trends`"
-          class="block bg-raised border border-line-soft px-3 py-2.5 hover:bg-row-hover hover:border-line-input transition-colors"
+          class="flex flex-col bg-raised border border-line-soft px-3 py-2.5 hover:bg-row-hover hover:border-line-input transition-colors min-w-0"
         >
-          <div class="flex justify-between text-label text-muted">
+          <div class="flex justify-between gap-2 text-label text-muted">
             <span>{{ t.label }}</span>
             <span class="text-body">{{ t.latest }}</span>
           </div>
-          <TuiSparkline
-            :values="t.values"
-            class="mt-1.5"
-          />
+          <div class="mt-auto pt-1.5">
+            <TuiSparkline :values="t.values" />
+          </div>
         </NuxtLink>
       </div>
 

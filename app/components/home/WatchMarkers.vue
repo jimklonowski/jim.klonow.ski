@@ -1,5 +1,9 @@
 <template>
-  <div v-if="tiles.length">
+  <!-- A container: how many tiles sit across follows this panel's width (see HomeFlaggedMarkers). -->
+  <div
+    v-if="tiles.length"
+    class="@container"
+  >
     <TuiHeader
       label="WATCH MARKERS · DRAW OVER DRAW"
       fill
@@ -8,8 +12,11 @@
       <span class="text-label text-muted">{{ draws.length }} draws</span>
     </TuiHeader>
 
-    <!-- Four across only in the xl three-column layout; the lg middle column can be ~640px. -->
-    <div class="grid grid-cols-2 xl:grid-cols-4 gap-2.5 mt-2.5">
+    <!-- Four across only where a tile holds its name beside its figure ("TESTOSTERONE" and
+         "1574 ng/dL" want about 220px): 74em, some 960px at the default text size. It used to
+         be the window's `xl`, and at 1280 that is a 440px panel: four 100px tiles, their names
+         cut to "H…" and "F…". -->
+    <div class="grid grid-cols-2 @[74em]:grid-cols-4 gap-2.5 mt-2.5">
       <NuxtLink
         v-for="t in tiles"
         :key="t.key"

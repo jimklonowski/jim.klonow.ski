@@ -1,12 +1,17 @@
 <template>
-  <div v-if="latest">
+  <!-- A container: the three arrangements below follow this panel's width, not the window's
+       (see HomeFlaggedMarkers for why, and for the em breakpoints). -->
+  <div
+    v-if="latest"
+    class="@container"
+  >
     <TuiHeader
       :label="`BODY COMPOSITION · ${formatDate(latest.date, 'monthDay').toUpperCase()} SCAN`"
       fill
       class="mt-5"
     >
       <span class="text-label text-muted">
-        <span class="hidden sm:inline">hover a region · </span>
+        <span class="hidden @[36em]:inline">hover a region · </span>
         <NuxtLink
           to="/labs/dexa"
           class="text-accent hover:text-accent-hover"
@@ -14,16 +19,22 @@
       </span>
     </TuiHeader>
 
-    <!-- Two columns: the figure, then the numbers. On a phone the figure is a 128px thumbnail
-         and only the three tiles fit beside it, so the region rows drop below and span the
-         width; from sm up the figure spans both rows and everything sits to its right. -->
-    <div class="grid grid-cols-[128px_minmax(0,1fr)] sm:grid-cols-[232px_minmax(0,1fr)] gap-x-4 sm:gap-x-6 gap-y-3 mt-2.5 items-start">
+    <!-- Three arrangements of the same three blocks (figure, tiles, region rows), by the
+         panel's width:
+         - narrow (a phone): the figure as a 128px thumbnail with the tiles stacked beside it,
+           the region rows below across the width;
+         - middle (33em, about 430px: the three-column home page in a 1280px window): the tiles
+           in a row across the top, the thumbnail beside the region rows;
+         - wide (56em, about 730px): the big figure down the left, tiles and rows to its right.
+         The wide one used to start at the window's `sm`, so a 440px panel got a 232px figure
+         and three 56px tiles: figures cut off, "vs JUN 12" one word to a line. -->
+    <div class="grid grid-cols-[128px_minmax(0,1fr)] [grid-template-areas:'figure_tiles'_'rows_rows'] @[33em]:[grid-template-areas:'tiles_tiles'_'figure_rows'] @[56em]:grid-cols-[232px_minmax(0,1fr)] @[56em]:[grid-template-areas:'figure_tiles'_'figure_rows'] gap-x-4 @[56em]:gap-x-6 gap-y-3 mt-2.5 items-start">
       <!-- The figure: the real body mesh, flat front view, mounted once it scrolls into reach
            (three.js is a separate chunk, and on a phone this row sits well below the fold).
            The hand-drawn map stands in without WebGL, as on the DEXA page. -->
       <div
         ref="stageWrap"
-        class="min-w-0 sm:row-span-2"
+        class="min-w-0 [grid-area:figure]"
       >
         <ClientOnly v-if="webgl">
           <LabsBodyMesh
@@ -53,7 +64,7 @@
       </div>
 
       <!-- Headline tiles, the same three the DEXA page leads with -->
-      <div class="min-w-0 grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <div class="min-w-0 [grid-area:tiles] grid grid-cols-1 @[33em]:grid-cols-3 gap-2">
         <NuxtLink
           v-for="cell in cells"
           :key="cell.key"
@@ -65,7 +76,7 @@
             {{ cell.label }}
           </p>
           <p
-            class="num-display text-figure sm:text-hero leading-none mt-1 whitespace-nowrap"
+            class="num-display text-figure @[33em]:text-hero leading-none mt-1 whitespace-nowrap"
             :class="cell.accent ? 'text-accent' : 'text-hi'"
           >
             {{ cell.value }}<span
@@ -83,12 +94,14 @@
         </NuxtLink>
       </div>
 
-      <div class="min-w-0 col-span-2 sm:col-span-1 flex flex-col gap-3">
+      <div class="min-w-0 [grid-area:rows] flex flex-col gap-3">
         <!-- Fat % by region. Hovering a row lights the region on the figure, and the reverse.
              The rows share one set of tracks (subgrid) so the label column is as wide as the
              longest label — "GYNOID · HIPS" — and nothing truncates; a fixed 84px cut the two
-             trunk sub-regions to "ANDROID (A…". -->
-        <div class="grid grid-cols-[auto_52px_minmax(0,1fr)_64px] gap-x-3 text-small">
+             trunk sub-regions to "ANDROID (A…". The figure and change columns size to their
+             text the same way: at 52px and 64px they left the bar no room beside the thumbnail
+             and pushed the change column out of the panel. -->
+        <div class="grid grid-cols-[auto_auto_minmax(2rem,1fr)_auto] gap-x-3 text-small">
           <div
             v-for="r in regions"
             :key="r.key"
@@ -110,7 +123,7 @@
               />
             </span>
             <span
-              class="text-right text-meta tabular-nums"
+              class="text-right text-meta tabular-nums whitespace-nowrap"
               :class="r.deltaClass"
             >{{ r.delta }}</span>
           </div>

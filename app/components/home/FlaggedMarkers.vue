@@ -1,22 +1,39 @@
 <template>
-  <div>
+  <!-- A container: the rows lay themselves out by this panel's width, never the window's. The
+       panel is 440px wide in a 1280px window (the three-column home page) and over 1100px in a
+       1920px one, and a window breakpoint cannot tell those apart: the one-line row used to start
+       at `lg`, and its fixed tracks ran 30px past the panel at 1280. The breakpoint is in em, and
+       a container query reads em off the container's own text size, so it moves with the
+       reader's SIZE setting: the line switches where the text stops fitting, at any size. -->
+  <div class="@container">
     <TuiHeader
       :label="headerLabel"
       fill
     >
+      <!-- Two things give way so the label is never cut short ("… OCT 17 DR…", as it read on a
+           phone and in a 440px panel at the default text size): the word MARKERS under 36em, and
+           the in-range count under 31em (a phone). -->
+      <template #label>
+        FLAGGED<span class="hidden @[36em]:inline">{{ ' MARKERS' }}</span>{{ drawLabel }}
+      </template>
       <span class="text-meta text-muted">
         <span class="text-danger">{{ flagCounts.high }} high</span>
         · <span class="text-warn">{{ flagCounts.low }} low</span>
-        · {{ flagCounts.optimal }} in range
+        <span class="hidden @[31em]:inline"> · {{ flagCounts.optimal }} in range</span>
       </span>
     </TuiHeader>
 
-    <div class="flex flex-col gap-2.5 mt-3">
+    <!-- Two shapes. Narrow: name and value on one line, the range bar and its tag on the next.
+         Wide (46em, about 600px at the default size): one line, name · value · bar · tag. The
+         rows share this grid's tracks (subgrid), so the columns line up down the list and are
+         as wide as their longest entry: nothing is cut to a pixel width that the text size
+         then outgrows. -->
+    <div class="grid grid-cols-[minmax(0,1fr)_auto] @[46em]:grid-cols-[minmax(0,auto)_auto_minmax(6rem,1fr)_auto] gap-x-3 gap-y-2.5 mt-3">
       <NuxtLink
         v-for="f in flagged"
         :key="f.key"
         :to="{ path: '/labs', query: { marker: f.key } }"
-        class="grid grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[190px_120px_1fr_110px] gap-x-3 gap-y-1.5 items-center px-3 py-2.5 bg-raised border-l-2 hover:bg-row-hover transition-colors"
+        class="grid grid-cols-subgrid col-span-full gap-y-1.5 items-center px-3 py-2.5 bg-raised border-l-2 hover:bg-row-hover transition-colors"
         :style="{ borderLeftColor: color(f) }"
       >
         <span class="text-row text-hi truncate">{{ markerSlotLabel(f.key, f.meta.label) }}<span
@@ -26,23 +43,28 @@
         >· {{ formatDate(f.date, 'monthDay') }}</span></span>
 
         <span
-          class="num-display text-stat leading-none whitespace-nowrap text-right lg:text-left"
+          class="num-display text-stat leading-none whitespace-nowrap text-right @[46em]:text-left"
           :style="{ color: color(f) }"
         >{{ f.valueText }}<span
           v-if="f.meta.unit"
           class="ml-1 text-micro text-muted"
         >{{ f.meta.unit }}</span></span>
 
-        <TuiRangeBar
-          :value="f.value"
-          :meta="f.meta"
-          class="col-span-2 lg:col-span-1"
-        />
+        <!-- The second line when narrow; dissolved when wide, so the bar and the tag take the
+             grid's third and fourth tracks. The tag keeps the width of its longest wording
+             ("HIGH · no change"), so every bar on the narrow layout is the same length. -->
+        <span class="col-span-full flex items-center gap-3 @[46em]:contents">
+          <TuiRangeBar
+            :value="f.value"
+            :meta="f.meta"
+            class="flex-1 min-w-0"
+          />
 
-        <span
-          class="text-meta text-right col-span-2 lg:col-span-1"
-          :style="{ color: color(f) }"
-        >{{ tag(f) }}</span>
+          <span
+            class="min-w-[16ch] shrink-0 text-meta text-right whitespace-nowrap"
+            :style="{ color: color(f) }"
+          >{{ tag(f) }}</span>
+        </span>
       </NuxtLink>
     </div>
 
@@ -69,11 +91,12 @@ const props = defineProps<{
 
 const hasDraw = computed(() => props.drawDate != null)
 
-const headerLabel = computed(() =>
-  props.drawDate
-    ? `FLAGGED MARKERS · ${formatDate(props.drawDate, 'monthDay').toUpperCase()} DRAW`
-    : 'FLAGGED MARKERS'
+/** " · DEC 19 DRAW", or nothing before the first draw. */
+const drawLabel = computed(() =>
+  props.drawDate ? ` · ${formatDate(props.drawDate, 'monthDay').toUpperCase()} DRAW` : ''
 )
+// The whole label, for TuiHeader's `label`; the #label slot prints it with MARKERS droppable.
+const headerLabel = computed(() => `FLAGGED MARKERS${drawLabel.value}`)
 
 function color(f: FlaggedMarker) {
   return STATUS_COLORS[f.status]
