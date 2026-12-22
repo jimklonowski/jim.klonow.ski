@@ -182,6 +182,52 @@ export function sanitizeSources(input: unknown): string[] {
   return [...new Set(input.filter((s): s is string => typeof s === 'string' && isLabPdfKey(s)))].slice(0, 20)
 }
 
+/**
+ * The entries of a save's `sources` that sanitizeSources would leave out. The save refuses on any:
+ * it used to drop them without a word, so the 2026-12-19 draw was stored with no PDF at all and
+ * the page gave no sign of it.
+ */
+export function refusedSources(input: unknown): string[] {
+  if (!Array.isArray(input)) return []
+  return input.filter(s => typeof s !== 'string' || !isLabPdfKey(s)).map(s => String(s).slice(0, 140))
+}
+
+/**
+ * Builds "[YYYY-MM-DD]-[Description]-[hash8].pdf" from an arbitrary uploaded filename, stripping
+ * any date-like text or old hash suffix already in it first, so re-running an extraction (or
+ * re-uploading a file saved from the PDF proxy) never doubles either one up. The content hash
+ * keeps two different same-day reports with the same portal filename on two different keys —
+ * without it, previewing the second silently replaced the first draw's stored PDF — while a
+ * byte-identical re-upload still lands on the identical key.
+ *
+ * The description is cut down to the characters isLabPdfKey allows, so a key this writes is always
+ * one the save keeps and the proxy serves. It used to carry the upload's name as it came: a comma,
+ * an ampersand or an accented letter went into the bucket, and the save then refused that key.
+ */
+export function buildPdfFilename(originalName: string, date: string | null, contentHash: string): string {
+  const base = originalName
+    .replace(/\.pdf$/i, '')
+    // Accents off their letters (é → e), "&" spelled out, apostrophes closed up; anything else
+    // outside the safe set becomes a space.
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/['\u2018\u2019]/g, '')
+    .replace(/[^\w .()+-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\d{4}-\d{2}-\d{2}[-_ ]*/, '')
+    .replace(/[-_ ]*\d{4}-\d{2}-\d{2}$/, '')
+    .replace(/[-_ ]*[0-9a-f]{8}$/i, '')
+    .replace(/\d{4}$/, '')
+    // A key starts with a letter or a digit (SAFE_PDF_NAME); without a date the description leads.
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .replace(/[-_ ]+$/, '')
+    .slice(0, 80)
+    .replace(/[-_ ]+$/, '') || 'LabResult'
+  return `${date ? `${date}-` : ''}${base}-${contentHash}.pdf`
+}
+
 // Orphan PDFs (audit #43 item 45). process-pdf stores the PDF at PREVIEW time, on purpose (the
 // saved row may only ever point at a key the server itself wrote), so a preview that was never
 // saved left its file in the bucket for good. The weekly audit:purge task sweeps them: only bare

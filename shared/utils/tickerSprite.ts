@@ -13,8 +13,9 @@
 // the lift that comes before it), mixing (a reconstitution day: a vial in one hand, the bac
 // water in the other, swirled — the page rocks it), flex (the beat after a testosterone jab:
 // both biceps up) and pumped (the beat after the daily tadalafil: chest out, hands on hips, rays
-// off the shoulders — full flow; the page swells it twice).
-export const TICKER_POSES = ['idle', 'thinking', 'talking', 'happy', 'worried', 'sleepy', 'flatline', 'eating', 'walk1', 'walk2', 'petted', 'sit', 'asleep', 'feverish', 'hungry', 'nervous', 'impatient', 'salute', 'jab1', 'jab2', 'gulp', 'mixing', 'flex', 'pumped'] as const
+// off the shoulders — full flow; the page swells it twice). And wired: the asleep seat with one
+// eye open — past bedtime on an afternoon's caffeine.
+export const TICKER_POSES = ['idle', 'thinking', 'talking', 'happy', 'worried', 'sleepy', 'flatline', 'eating', 'walk1', 'walk2', 'petted', 'sit', 'asleep', 'feverish', 'hungry', 'nervous', 'impatient', 'salute', 'jab1', 'jab2', 'gulp', 'mixing', 'flex', 'pumped', 'wired'] as const
 export type TickerPose = typeof TICKER_POSES[number]
 
 /**
@@ -205,6 +206,19 @@ function face(grid: Grid, pose: TickerPose, figure: TickerFigure) {
       paint(grid, [[5, 3], [6, 4], [6, 5], [5, 6], [5, 10], [6, 11], [6, 12], [5, 13]], 'eye')
       paint(grid, [[9, 8]], 'eye')
       break
+    case 'wired': { // in bed and not asleep: the left eye shut like the sleeper's, the right one wide open under a raised brow, a flat mouth
+      paint(grid, [[5, 3], [6, 4], [6, 5], [5, 6]], 'eye')
+      // The open eye is the ordinary one (eyes() draws them in pairs), so it still blinks.
+      for (let r = 4; r <= 6; r++) {
+        for (let c = 11; c <= 12; c++) {
+          const glint = r === 4 && c === 11
+          grid.set(at(r, c), { ink: glint ? 'glint' : 'eye', motion: r < 6 ? (glint ? 'lid-glint' : 'lid') : '' })
+        }
+      }
+      paint(grid, [[2, 11], [2, 12]], 'rim')
+      paint(grid, [[9, 7], [9, 8], [9, 9]], 'eye')
+      break
+    }
     case 'feverish': // half-lidded, flushed, a flat mouth; the full figure adds the sweat
       eyes(grid, 4, 11, 5, 2, 0)
       paint(grid, BLUSH, 'blush')
@@ -383,6 +397,7 @@ function limbs(grid: Grid, pose: TickerPose) {
       sitLegs(grid)
       break
     case 'asleep': // the same seat, arms hanging
+    case 'wired': // …and the same again: it is in bed, it just isn't asleep
       paint(grid, [[8, 1], [9, 1], [10, 1], [11, 1]], 'limb')
       paint(grid, [[12, 1], [12, 2]], 'glove')
       paint(grid, [[8, 15], [9, 15], [10, 15], [11, 15]], 'limb')

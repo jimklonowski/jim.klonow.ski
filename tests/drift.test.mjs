@@ -234,6 +234,19 @@ test('the workout row has a column for every figure, each sized by its text', ()
 // The body mesh is a build asset (audit #44 item 90): imported by URL so Vite names it by its
 // content under /_nuxt/, which is cached for good. Back in public/ it would be a fixed name with
 // no cache header — or, cached, a rebuilt mesh that never reaches a browser holding the old one.
+// Audit #44 item 91: three new one-shots were stamped under keys the save endpoint's list did
+// not hold. The write was refused, nothing said so, and each played again on every visit.
+test('every key the /ticker page remembers is one the server will store', async () => {
+  const { TICKER_STATE_KEYS } = await import('../shared/utils/schemas.ts')
+  const page = read('app/pages/ticker.vue')
+  const named = [...page.matchAll(/const [A-Z_]+_KEY = '([A-Za-z]+)'/g)].map(m => m[1])
+  const inline = [...page.matchAll(/\bremember\('([A-Za-z]+)'/g)].map(m => m[1])
+  assert.ok(named.length >= 10, `found the page's keys (${named.length})`)
+  // `pets` is the one key the page never sends: the server counts pats itself, and only the demo keeps the figure in the browser.
+  const refused = [...new Set([...named, ...inline])].filter(key => key !== 'pets' && !TICKER_STATE_KEYS.includes(key))
+  assert.deepEqual(refused, [], 'keys the save endpoint would refuse')
+})
+
 test('the body mesh is loaded by a content-hashed URL, not from a fixed public path', () => {
   assert.ok(existsSync(new URL('app/assets/models/body.glb', root)), 'the mesh is among the build assets')
   assert.equal(existsSync(new URL('public/models/body.glb', root)), false, 'and not also in public/')

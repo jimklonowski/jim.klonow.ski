@@ -23,6 +23,13 @@ export default defineEventHandler(async (event) => {
 
   const db = getDb(event)
   const reportType = body._type
+  // A source this server would not keep stops the save rather than leaving quietly: the row would
+  // otherwise be written with no PDF behind it (the 2026-12-19 draw was). Nothing the page sends
+  // can trip it any more, since process-pdf only writes keys that pass.
+  const refused = refusedSources(body.sources)
+  if (refused.length) {
+    throw createError({ statusCode: 400, message: `Nothing was saved: the source PDF's name can't be stored (${refused.join(', ')}). Run the extraction again.` })
+  }
   const sources = sanitizeSources(body.sources)
 
   if (reportType === 'dexa') {

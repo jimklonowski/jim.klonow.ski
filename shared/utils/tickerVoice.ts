@@ -12,8 +12,11 @@ import type { PlannedDraw, PlannedDrawState } from './plannedDraws.ts'
 import { isPeakRecovery, recoveryZone } from './recovery.ts'
 import { LEAN_GAIN_LBS, MANE_TIERS, TIER_DAYS } from './tickerWardrobe.ts'
 import type { Milestone } from './tickerWardrobe.ts'
+import { LATE_CAFFEINE_HOUR } from './drinks.ts'
+import type { DrinkKind } from './drinks.ts'
+import type { Readiness } from './readiness.ts'
 import { WAKE_HOUR, best, practiceWords, recipeOf, unitLabel } from './tickerDay.ts'
-import type { Achievement, CrusherWall, DayHealth, DayWorkout, DropGerms, Fever, Hunger, InvadersWave, MazeGhosts, WeekTally } from './tickerDay.ts'
+import type { Achievement, CrusherWall, DayHealth, DayWorkout, DropGerms, Fever, Hunger, InvadersWave, MazeGhosts, StreakChase, WeekTally, Wired, YearAgo } from './tickerDay.ts'
 import type { TickerBelly, TickerPose, TickerTier } from './tickerSprite.ts'
 import type { HitBy, WorldSummary } from './tickerWorld.ts'
 import type { JournalEntry, ReconstitutionEntry } from '../types/journal.ts'
@@ -29,6 +32,58 @@ const points = (n: number) => plural(n, 'point')
 /** "1 due dose" / "3 due doses", and the whole plate: "the one due dose" / "all 3 due doses". */
 const dueDoses = (n: number) => `${n} due ${n === 1 ? 'dose' : 'doses'}`
 const allDue = (n: number) => (n === 1 ? 'the one due dose' : `all ${n} due doses`)
+
+// --- the readiness call, the course, and the callbacks ------------------------------------------
+
+/** The part of a readiness call the pet repeats (readiness.ts): the verdict, its headline, its reasons. */
+export type Stance = Pick<Readiness, 'verdict' | 'headline' | 'reasons'>
+
+/**
+ * The home page's readiness call in its own words: the headline, what it is doing about it, then
+ * the reasons as the home page gives them — last, because the stage's remark line truncates and
+ * the figures are the part that can be read in the log. `flexing` is the arrival one-shot on a
+ * day that is good to train: the headline and the flex, nothing to read.
+ */
+export function stanceLine(s: Stance, flexing = false): string {
+  if (flexing) return `${s.headline}. (flex)`
+  const why = s.reasons.length ? ` — ${s.reasons.join('; ')}` : ''
+  if (s.verdict === 'easy') return `easy day. TICKER is sitting this one out${why}.`
+  if (s.verdict === 'steady') return `steady day. nothing heroic${why}.`
+  return `${s.headline}. it has been stretching${why}.`
+}
+
+/** The isotretinoin course as it stands (accutane.ts courseStats), while it runs. */
+export interface CourseStanding {
+  daysElapsed: number
+  cumulativeMg: number
+  pctOfLower: number | null
+}
+
+export function courseLine(c: CourseStanding): string {
+  const share = c.pctOfLower != null ? ` — ${Math.round(c.pctOfLower)}% of the lower target` : ''
+  return `isotretinoin, day ${c.daysElapsed}: ${c.cumulativeMg.toLocaleString('en-US')} mg down${share}. it has stopped licking its lips. (it hasn't.)`
+}
+
+/** This day last year, from whatever the log holds for it: the weigh-in first, then the workout, the night, the resting rate. */
+export function yearAgoLine(y: YearAgo, now: { weight: number | null, rhr: number | null }): string {
+  if (y.weight != null) {
+    const d = now.weight != null ? Math.round((now.weight - y.weight) * 10) / 10 : null
+    const since = d == null ? '' : d === 0 ? ' the same at the last weigh-in.' : ` ${Math.abs(d)} ${d < 0 ? 'lighter' : 'heavier'} at the last weigh-in.`
+    return `a year ago today: ${y.weight} lb.${since} it kept the receipt.`
+  }
+  if (y.workoutMin) return `a year ago today: ${y.workoutMin} min${y.workoutType ? ` of ${y.workoutType}` : ' of workouts'}. it was there.`
+  if (y.sleepMin != null) return `a year ago today: ${formatDuration(y.sleepMin)} of sleep. it was there for all of it.`
+  return `a year ago today: resting at ${y.rhr} bpm${now.rhr != null ? ` — ${now.rhr} now` : ''}.`
+}
+
+/** The streak against the record before it, on the three days tickerDay's streakChaseOf answers. */
+export function streakChaseLine(c: StreakChase, today: string): string {
+  const when = dated(c.end, today)
+  const next = c.loggedToday ? 'tomorrow' : 'today'
+  if (c.gap === 1) return `${plural(c.streak, 'day')} in a row — one short of the record, ${c.record} ending ${when}. ${next} ties it. it isn't saying anything.`
+  if (c.gap === 0) return `${plural(c.streak, 'day')} in a row — level with the record from ${when}. ${next} makes a new one.`
+  return `${plural(c.streak, 'day')} in a row — a new record, one past the ${c.record} that ended ${when}. it counted twice.`
+}
 
 // --- the record book --------------------------------------------------------------------------
 
@@ -113,6 +168,12 @@ export interface QuoteInputs {
   visitorsBests: Partial<Record<TickerGame, TickerBest | null>>
   visitorLabel: string | null
   records: string[]
+  /** The readiness call, when there is history enough for one. */
+  stance: Stance | null
+  /** The isotretinoin course, while it runs. */
+  course: CourseStanding | null
+  /** This day last year, when the log holds anything for it. */
+  yearAgo: YearAgo | null
 }
 
 export function quoteLines(i: QuoteInputs): string[] {
@@ -131,6 +192,7 @@ export function quoteLines(i: QuoteInputs): string[] {
       ? `resting at ${i.fever.rhr} bpm — ${i.fever.over} over the two-week average of ${i.fever.baseline}. it's running hot.`
       : i.rhr != null ? `resting at ${i.rhr} bpm. that's the beat you're watching.` : null,
     i.latestHrv != null ? `hrv ${i.latestHrv} ms on the last reading.` : null,
+    i.stance ? stanceLine(i.stance) : null,
     i.flags && i.latestDraw
       ? `${i.flags.high} high, ${i.flags.low} low on the ${monthDay(i.latestDraw.date)} draw.${i.flags.high + i.flags.low === 0 ? ' clean sheet.' : ''}`
       : null,
@@ -153,7 +215,9 @@ export function quoteLines(i: QuoteInputs): string[] {
         ? `the mane: ${MANE_TIERS[i.maneTier - 1]!.name} — ${plural(i.finasterideStreak, 'day')} of finasteride${i.nextMane ? `; ${i.nextMane.name} at ${i.nextMane.days}` : '. it combs it.'}`
         : `finasteride, day ${i.finasterideStreak}. the mane shows at ${MANE_TIERS[0]!.days}.`
       : null,
+    i.course ? courseLine(i.course) : null,
     i.ageDays != null ? `${i.ageDays.toLocaleString('en-US')} ${i.ageDays === 1 ? 'day' : 'days'} since the first logged day. it remembers ${i.ageDays === 1 ? 'it' : 'all of them'}.` : null,
+    i.yearAgo ? yearAgoLine(i.yearAgo, { weight: i.weight, rhr: i.rhr }) : null,
     i.weekTally
       ? i.weekTally.missed.length
         ? `${i.weekTally.hit} of ${dueDoses(i.weekTally.hit + i.weekTally.missed.length)} this week — missed ${i.weekTally.missed.map(m => `${m.compound} ${new Date(`${m.date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' })}`).join(', ')}${i.cycleClause}.`
@@ -213,10 +277,20 @@ export interface ArrivalInputs {
   weight: number | null
   ageDays: number | null
   records: string[]
+  /** In bed on an afternoon's caffeine (tickerDay.ts wiredOf). */
+  wired: Wired | null
+  /** The readiness call; only an easy day is a greeting (a day good to train gets the flex). */
+  stance: Stance | null
+  /** The streak within a day of the record before it. */
+  streakChase: StreakChase | null
 }
+
+/** "2 pm" for LATE_CAFFEINE_HOUR. */
+const hourWord = (h: number) => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`
 
 /** The greeting, read from the figures: the most notable thing first, an everyday line otherwise. */
 export function arrivalLine(i: ArrivalInputs): string {
+  if (i.asleep && i.wired) return `(one eye open — ${i.wired.mg} mg of caffeine after ${hourWord(LATE_CAFFEINE_HOUR)}. it is trying.)`
   if (i.asleep) return `(asleep — it's late. up at ${WAKE_HOUR})`
   if (i.birthday) {
     const hatched = `${monthDay(i.firstDate!)} ${i.firstDate!.slice(0, 4)}`
@@ -237,6 +311,8 @@ export function arrivalLine(i: ArrivalInputs): string {
   const r = i.recovery
   if (isPeakRecovery(r)) return `recovery's at ${r}% — TICKER is thriving`
   if (r != null && recoveryZone(r) === 'red') return `recovery ${r}% — TICKER is taking it easy today`
+  if (i.stance?.verdict === 'easy') return stanceLine(i.stance)
+  if (i.streakChase) return streakChaseLine(i.streakChase, i.today)
   if (i.streak > 0 && i.streak % 50 === 0) return `${i.streak} days logged in a row. it counted.`
   if (i.unloggedThisWeek >= 3) return `${i.unloggedThisWeek} of the last 7 days unlogged — it's getting dusty in here`
   if (i.oldestOpen && i.oldestOpen.days >= 28) return `the ${i.oldestOpen.compound} vial has been open ${i.oldestOpen.days} days — it checked the date`
@@ -357,16 +433,30 @@ export function visitorsNews(visits: TickerVisitsSummary | null, seen: number): 
 
 export const SQUEAKS = ['♥!', 'squeak!', 'hehe — ok', 'that\'s the spot', 'ok, that\'s plenty', '…there IS a digest to write, you know', '(happy wiggle)']
 
-/** What a pat gets: the nth squeak of the day, or a stir when it is asleep. */
-export function squeakFor(petsToday: number, asleep: boolean): string {
-  return asleep ? '(it stirs, smiles… and goes back to sleep)' : SQUEAKS[Math.min(petsToday - 1, SQUEAKS.length - 1)]!
+/** What a pat gets: the nth squeak of the day, or a stir when it is asleep — unless the caffeine has it awake anyway. */
+export function squeakFor(petsToday: number, asleep: boolean, wired = false): string {
+  if (asleep) return wired ? '(it was awake anyway.)' : '(it stirs, smiles… and goes back to sleep)'
+  return SQUEAKS[Math.min(petsToday - 1, SQUEAKS.length - 1)]!
 }
 
-/** The soda reaction's line, by today's count. */
-export function flinchLine(n: number): string {
-  return n >= 3
+/** The soda reaction's line, by today's count — led by the newest soda's name when it was logged with one. */
+export function flinchLine(n: number, name?: string | null): string {
+  const count = n >= 3
     ? `${n === 3 ? 'three' : n} sodas. it remembers.`
     : n === 2 ? 'two sodas. it winced.' : 'one soda. it noticed.'
+  return name ? `${name}. ${count}` : count
+}
+
+/**
+ * A drink that is NOT a soda, by what the meters make of it (drinks.ts): a sports drink's ounces
+ * count toward water, and the rest count on neither meter. It names the drink as it was logged.
+ */
+export function drinkAsideLine(d: { name: string, kind: DrinkKind, water: boolean }): string {
+  if (d.water) return `${d.name}. that one counts as water. it allowed it.`
+  if (d.kind === 'coffee') return `${d.name}. not a soda, not water. it is awake now.`
+  if (d.kind === 'energy') return `${d.name}. not a soda, technically. it can hear colours.`
+  if (d.kind === 'tea') return `${d.name}. not a soda. it read the label anyway.`
+  return `${d.name}. not on the soda count. it looked the other way.`
 }
 
 export function resultsLandedLine(drawDate: string, flags: number): string {
@@ -417,7 +507,8 @@ export const FEED_QUIPS: ReadonlyArray<{ match: RegExp, jab?: string, swallow?: 
   { match: /hcg/i, jab: 'quick one. it didn\'t look.' },
   { match: /bpc/i, jab: 'right where it was sore.' },
   { match: /finasteride/i, swallow: 'the little one. for the mane, someday.' },
-  { match: /tadalafil|cialis/i, swallow: 'the little yellow one. for the pipes.' }
+  { match: /tadalafil|cialis/i, swallow: 'the little yellow one. for the pipes.' },
+  { match: /isotretinoin|accutane/i, swallow: 'the one that dries everything out. it finished the glass.' }
 ]
 
 export function doseLabel(d: { compound: string, dose: number | string, unit: string }): string {
@@ -445,7 +536,7 @@ export function mixDoneLine(m: ReconstitutionEntry): string {
 }
 
 /** What a compound does to it once it's in: a beat of theatre per family, nothing for the rest. */
-export type AfterEffect = 'flex' | 'stretch' | 'proud' | 'bandage' | 'glow' | 'mane' | 'pump'
+export type AfterEffect = 'flex' | 'stretch' | 'proud' | 'bandage' | 'glow' | 'mane' | 'pump' | 'balm'
 
 export function afterEffectOf(compound: string): { kind: AfterEffect, line: string } | null {
   if (/testosterone/i.test(compound)) return { kind: 'flex', line: 'testosterone. (flex)' }
@@ -455,6 +546,7 @@ export function afterEffectOf(compound: string): { kind: AfterEffect, line: stri
   if (/bpc/i.test(compound)) return { kind: 'bandage', line: 'BPC-157 — bandage on, right where it was sore.' }
   if (/ghk/i.test(compound)) return { kind: 'glow', line: 'GHK-Cu. skin glow. (the sparkles are not a metaphor.)' }
   if (/finasteride/i.test(compound)) return { kind: 'mane', line: '' }
+  if (/isotretinoin|accutane/i.test(compound)) return { kind: 'balm', line: 'isotretinoin. (lip balm. it keeps one in each glove.)' }
   return null
 }
 

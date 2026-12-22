@@ -400,14 +400,15 @@
 // (audit #42 item 42). What is left here is the stage: the actions, their animation and their
 // timing, the games' records, and what the pet remembers having reacted to.
 import { diffDays } from '#shared/utils/dates'
+import { indexDrinkLabels } from '#shared/utils/drinks'
 import { MANE_TIERS } from '#shared/utils/tickerWardrobe'
 import { WEARABLE_META, accessoriesFor, achievementsOf, heldPoseOf, moodWordOf, practiceWords, reachableAchievements, recipeOf } from '#shared/utils/tickerDay'
 import type { Achievement } from '#shared/utils/tickerDay'
 import {
   GAME_UNLOADED_LINE, LOG_UNREAD_LINE, NO_WORKOUT_LINE, SAT_BACK_LINE, SAT_DOWN_LINE, achievementLine, afterEffectOf, arrivalLine, doseDoneLine, doseLabel, doseStartLine,
-  drawTile, fedTile, flinchLine, gotLine, helloLine, maneGoneLine, maneStandingLine, maneThinnedLine, mixDoneLine, mixStartLine, newsSince,
-  outcomeForQuit, plateLine, playIntroLine, quitRemark, quoteLines, recordLines, resultsLandedLine, saluteLine, squeakFor, statTiles, todaySummaryLine,
-  visitorsNews, walkEndLine, walkStartLine
+  drawTile, drinkAsideLine, fedTile, flinchLine, gotLine, helloLine, maneGoneLine, maneStandingLine, maneThinnedLine, mixDoneLine, mixStartLine, newsSince,
+  outcomeForQuit, plateLine, playIntroLine, quitRemark, quoteLines, recordLines, resultsLandedLine, saluteLine, squeakFor, stanceLine, statTiles, todaySummaryLine,
+  visitorsNews, walkEndLine, walkStartLine, yearAgoLine
 } from '#shared/utils/tickerVoice'
 import type { GameOutcome, News, Snapshot } from '#shared/utils/tickerVoice'
 import type { WorldFeat, WorldSummary } from '#shared/utils/tickerWorld'
@@ -440,6 +441,9 @@ const { rules: protocolRules, standing: protocolStanding } = await useProtocol()
 const { data: dexaData } = await useDexaEntries()
 // The vial list is owner/demo only (the API says so); a friend's TICKER has no pantry to mention.
 const vialsData = canEdit.value ? await useVials() : null
+// The owner's own label figures for drinks, likewise: the caffeine it counts is then the journal's figure.
+const drinkLabelRows = canEdit.value ? useDrinkLabels() : null
+const drinkLabels = computed(() => indexDrinkLabels(drinkLabelRows?.data.value))
 const today = useToday()
 
 const entries = computed(() => journalData.value ?? [])
@@ -449,7 +453,7 @@ const rhr = computed(() => overview.value?.latestRhr ?? null)
 const { keeper, remote, visits, visitorLabel, recall, remember } = await useTickerMemory(role)
 
 // --- the clock on the wall (app/composables/useTickerClock.ts) ---------------------------------
-const { night, evening, asleep, sky, clock } = useTickerClock()
+const { hour, night, evening, asleep, sky, clock } = useTickerClock()
 
 // --- the day, as the pet experiences it (app/composables/useTickerDay.ts) ----------------------
 // Whether a schedule applies: it does whenever the session has rules — the demo sandbox has its
@@ -457,6 +461,7 @@ const { night, evening, asleep, sky, clock } = useTickerClock()
 // logged and never hungry.
 const rulesApply = protocolRules.value.length > 0
 const {
+  dayDrinks, wired, ready, yearAgo, streakChase, course,
   sodasToday, sodasThisWeek, mealDay, mealIsYesterday, dosesToday, standingToday, mixesToday, walkIsYesterday, workoutMinutes, workoutHr, walkProp,
   recovery, sleepMin, sluggish, streak, weight, latestHrv, firstDate, ageDays, birthday, drawDates, nextDraw, oldestOpen, fever,
   dueToday, loggedCompounds, eaten, missing, missingNames, hunger, unloggedThisWeek, cobwebs,
@@ -476,7 +481,9 @@ const {
   rules: protocolRules,
   standing: protocolStanding,
   rulesApply,
-  evening
+  evening,
+  hour,
+  drinkLabels
 })
 
 // --- the record book --------------------------------------------------------------------------
@@ -537,12 +544,14 @@ const nextAchievement = computed(() => achievementCards.value
 
 const moodInputs = computed(() => ({
   asleep: asleep.value,
+  wired: !!wired.value,
   fever: fever.value,
   drawStatus: nextDraw.value?.status ?? null,
   hunger: hunger.value,
   sluggish: sluggish.value,
   sodasToday: sodasToday.value,
-  recovery: recovery.value
+  recovery: recovery.value,
+  readiness: ready.value?.verdict ?? null
 }))
 const heldPose = computed(() => heldPoseOf(moodInputs.value))
 const moodWord = computed(() => moodWordOf(moodInputs.value))
@@ -669,7 +678,7 @@ async function petIt() {
   }
 
   spawnHeart(Math.random() * 36 - 18)
-  line.value = squeakFor(petsToday.value, asleep.value)
+  line.value = squeakFor(petsToday.value, asleep.value, !!wired.value)
   pet.value?.trigger('celebrate')
   if (busy.value) return // mid-walk pats are allowed; don't fight the walk's poses
   actionPose.value = 'petted'
@@ -725,6 +734,12 @@ async function afterEffect(compound: string) {
       break
     case 'bandage':
       await wait(900)
+      break
+    case 'balm':
+      // The glove to its chin: the balm going on.
+      actionPose.value = 'thinking'
+      await wait(1100)
+      if (actionPose.value === 'thinking') actionPose.value = null
       break
     case 'glow':
       pet.value?.trigger('celebrate')
@@ -1057,7 +1072,10 @@ const quotes = computed(() => quoteLines({
   visits: visits.value,
   visitorsBests: visitorsBests.value,
   visitorLabel: visitorLabel.value,
-  records: records.value
+  records: records.value,
+  stance: ready.value,
+  course: course.value,
+  yearAgo: yearAgo.value
 }))
 
 let quoteIdx = 0
@@ -1380,7 +1398,10 @@ const greeting = () => arrivalLine({
   oldestOpen: oldestOpen.value,
   weight: weight.value,
   ageDays: ageDays.value,
-  records: records.value
+  records: records.value,
+  wired: wired.value,
+  stance: ready.value,
+  streakChase: streakChase.value
 })
 
 // The one-shots below each play once per thing-that-happened: a stamp in the memory says what
@@ -1399,7 +1420,7 @@ const FLINCH_KEY = 'flinched'
 
 async function flinch() {
   const n = sodasToday.value
-  line.value = flinchLine(n)
+  line.value = flinchLine(n, dayDrinks.value.soda?.name)
   const stamp = `${today.value}:${n}`
   if (!firstTime(FLINCH_KEY, stamp)) return
   record(FLINCH_KEY, stamp)
@@ -1412,6 +1433,47 @@ async function flinch() {
   actionPose.value = 'worried'
   await wait(1300)
   if (actionPose.value === 'worried') actionPose.value = null
+}
+
+// A drink that isn't a soda gets an aside rather than a flinch — a sports drink counts as water,
+// and it says so — once per such drink per day (the stamp is the day's count of them and the name).
+const SIPPED_KEY = 'sipped'
+const sipStamp = computed(() => `${today.value}:${dayDrinks.value.others}:${dayDrinks.value.other?.name ?? ''}`)
+
+function drinkAside() {
+  const drink = dayDrinks.value.other
+  if (!drink?.name) return
+  record(SIPPED_KEY, sipStamp.value)
+  tell({ line: drinkAsideLine({ ...drink, name: drink.name }), pose: drink.water ? 'happy' : undefined })
+}
+
+// The readiness call's stance. An easy day is held (it sits: tickerDay.ts heldPoseOf) and is the
+// greeting; a day that is good to train gets one flex on the first visit of the day, when nothing
+// else has hold of its mood.
+const STANCE_KEY = 'stance'
+const flexDay = computed(() => ready.value?.verdict === 'go' && ['steady', 'great'].includes(moodWord.value))
+
+async function stance() {
+  const call = ready.value
+  if (!call) return
+  record(STANCE_KEY, today.value)
+  line.value = stanceLine(call, true)
+  if (busy.value) return
+  actionPose.value = 'flex'
+  pet.value?.trigger('bigbeat')
+  await wait(1700)
+  if (actionPose.value === 'flex') actionPose.value = null
+}
+
+// This day last year, brought up once a day when it holds a weigh-in or a workout (TALK has the
+// line on any day the log holds something for it).
+const CALLBACK_KEY = 'callback'
+
+function callback() {
+  const then = yearAgo.value
+  if (!then) return
+  record(CALLBACK_KEY, today.value)
+  tell({ line: yearAgoLine(then, { weight: weight.value, rhr: rhr.value }), pose: asleep.value ? undefined : 'thinking' })
 }
 
 // The birthday: the celebrate hop and a rain of hearts, once per visit-day (the greeting says it
@@ -1564,7 +1626,9 @@ function arrive() {
   }
   if (playing.value) pendingReactions.push(greet)
   else greet()
+  if (flexDay.value && firstTime(STANCE_KEY, today.value)) pendingReactions.push(stance)
   if (sodasToday.value) pendingReactions.push(flinch)
+  if (dayDrinks.value.other?.name && firstTime(SIPPED_KEY, sipStamp.value)) pendingReactions.push(drinkAside)
   if (lastVisit.value) for (const item of news(lastVisit.value)) pendingReactions.push(() => tell(item))
   const footprints = visitorsNews(visits.value, recall<number>('visitsSeen') ?? 0)
   if (footprints) {
@@ -1578,6 +1642,7 @@ function arrive() {
   if (landedPending.value) pendingReactions.push(resultsLanded)
   if (cleanWeek.value && firstTime(SALUTE_KEY, today.value)) pendingReactions.push(salute)
   if (freshAchievements.value.length) pendingReactions.push(announceAchievements)
+  if (yearAgo.value?.notable && firstTime(CALLBACK_KEY, today.value)) pendingReactions.push(callback)
   scheduleReaction(FIRST_REACTION_MS)
   remember(SNAPSHOT_KEY, snapshotNow())
 }

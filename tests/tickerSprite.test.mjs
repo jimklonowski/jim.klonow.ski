@@ -114,6 +114,17 @@ test('the feed frames: the jab closes in and leaves a bead, the gulp holds a gla
   assert.ok(bowlInks('bowl-mixed').has('line') && bowlInks('bowl-mixed').has('clip'), 'one of each')
 })
 
+test('wired is the sleeper\'s seat with one eye open: the same limbs, and an eye that still blinks', () => {
+  const limbs = pose => tickerSprite(pose).cells.map((c, i) => ['limb', 'glove', 'shoe'].includes(c.ink) ? i : null).filter(n => n != null).join(',')
+  assert.equal(limbs('wired'), limbs('asleep'), 'in bed either way')
+  for (const figure of FIGURES) {
+    const lids = pose => tickerSprite(pose, figure).cells.filter(c => c.motion === 'lid' || c.motion === 'lid-glint').length
+    assert.equal(lids('asleep'), 0, `${figure}: shut eyes have no lids to blink`)
+    assert.equal(lids('wired'), lids('idle') / 2, `${figure}: one open eye`)
+    assert.equal(tickerSprite('wired', figure).cells.filter(c => c.ink === 'glint').length, 1, `${figure}: one glint`)
+  }
+})
+
 test('each pose looks different, and only the expected ones animate', () => {
   for (const figure of FIGURES) {
     const sig = pose => tickerSprite(pose, figure).cells.map(c => `${c.ink}:${c.motion}`).join('|')

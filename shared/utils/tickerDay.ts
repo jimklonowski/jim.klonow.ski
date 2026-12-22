@@ -4,11 +4,13 @@
 // fixtures, and nothing here knows about Vue, the DOM or the pet's memory. What the pet SAYS
 // about these figures is tickerVoice.ts.
 import { diffDays, monthDay, shiftDays, trailingDays } from './dates.ts'
-import { isLoggedDay } from './journalLog.ts'
+import { isLoggedDay, longestLoggedStreak, loggedStreakFromDates } from './journalLog.ts'
 import { tallySchedule } from './protocolRules.ts'
 import type { ProtocolRule } from './protocolRules.ts'
 import { RECOVERY_RED_MAX, isPeakRecovery } from './recovery.ts'
-import { sodasOnly } from './drinks.ts'
+import { drinkCounting, drinkKey, lateCaffeineMg, sodasOnly } from './drinks.ts'
+import type { DrinkKind, DrinkLabels, DrinkLike } from './drinks.ts'
+import type { ReadinessVerdict } from './readiness.ts'
 import { sodaOunces } from './soda.ts'
 import { MANE_TIERS, TIER_DAYS } from './tickerWardrobe.ts'
 import type { Milestone } from './tickerWardrobe.ts'
@@ -75,6 +77,28 @@ export function clockLabel(now: string | null): string {
   return `${h12}:${now.slice(3, 5)} ${hour < 12 ? 'am' : 'pm'}`
 }
 
+// --- wired: in bed on an afternoon's caffeine ---------------------------------------------------
+// Past bedtime with caffeine logged after LATE_CAFFEINE_HOUR (drinks.ts) it is in bed with one
+// eye open. The floor is the pet's own, not a medical line: more than a 12 oz can of cola, so a
+// lone can or a canned tea lets it sleep and a 20 oz bottle or a coffee does not.
+
+export const WIRED_CAFFEINE_MG = 50
+
+export interface Wired {
+  /** Milligrams drunk after LATE_CAFFEINE_HOUR, by the drink table (or the owner's labels). */
+  mg: number
+  /** The day they were drunk on. */
+  date: string
+}
+
+export function wiredOf(entries: JournalEntry[], today: string, hour: number | null, labels?: DrinkLabels | null): Wired | null {
+  if (hour == null || !isAsleep(hour)) return null
+  // Past midnight the date has rolled over: what is keeping it up was yesterday afternoon's.
+  const date = hour < WAKE_HOUR ? shiftDays(today, -1) : today
+  const mg = lateCaffeineMg(entryOn(entries, date)?.sodas, labels)
+  return mg >= WIRED_CAFFEINE_MG ? { mg, date } : null
+}
+
 // --- today, as the pet experiences it ---------------------------------------------------------
 
 export function entryOn(entries: JournalEntry[], date: string): JournalEntry | null {
@@ -87,6 +111,40 @@ export function sodasInWeek(entries: JournalEntry[], today: string): number {
   return entries
     .filter(e => e.date >= from && e.date <= today)
     .reduce((s, e) => s + sodasOnly(e.sodas).length, 0)
+}
+
+/** A logged drink as the pet reads it: its name as said (lowercase), what kind it is, whether it counts as water. */
+export interface DayDrink {
+  /** Null for a drink logged without a name — an unnamed drink is a soda. */
+  name: string | null
+  kind: DrinkKind
+  water: boolean
+}
+
+export interface DayDrinks {
+  /** The newest soda of the day — the one the flinch names. */
+  soda: DayDrink | null
+  /** The newest drink that is NOT a soda — what the aside is about. */
+  other: DayDrink | null
+  /** How many drinks of the day are not sodas. */
+  others: number
+}
+
+/** A day's drink list, split the way the meters split it (drinks.ts): the newest of each side, by the clock it was logged at. */
+export function dayDrinksOf(list: readonly DrinkLike[] | null | undefined): DayDrinks {
+  const out: DayDrinks = { soda: null, other: null, others: 0 }
+  const newest = { soda: '', other: '' }
+  for (const e of list ?? []) {
+    const counting = drinkCounting(e.drink)
+    const side = counting.soda ? 'soda' : 'other'
+    if (side === 'other') out.others++
+    const at = e.time ?? ''
+    // A tie goes to the later row: the list is kept in the order it was logged.
+    if (out[side] && at < newest[side]) continue
+    newest[side] = at
+    out[side] = { name: drinkKey(e.drink) || null, kind: counting.kind, water: counting.water }
+  }
+  return out
 }
 
 /**
@@ -157,6 +215,75 @@ export function oldestOpenVial(vials: DayVial[], today: string): { compound: str
   if (!open.length) return null
   const v = open.reduce((a, b) => (a.opened_date! <= b.opened_date! ? a : b))
   return { compound: v.compound, days: diffDays(v.opened_date!, today) }
+}
+
+// --- callbacks: this day a year ago, and the streak record within reach -------------------------
+
+/** The same month and day one year earlier (Feb 29 answers with Feb 28). */
+export function yearBefore(date: string): string {
+  const year = Number(date.slice(0, 4)) - 1
+  const rest = date.slice(4)
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  return `${year}${rest === '-02-29' && !leap ? '-02-28' : rest}`
+}
+
+export interface YearAgo {
+  date: string
+  weight: number | null
+  workoutMin: number
+  /** The longest session's type, when there was a workout. */
+  workoutType: string | null
+  sleepMin: number | null
+  rhr: number | null
+  /** A weigh-in or a workout: worth bringing up unasked. A night's sleep or a resting reading is there every day. */
+  notable: boolean
+}
+
+/** What the log holds for this day last year, or null when it holds nothing. */
+export function yearAgoOf(entries: JournalEntry[], health: DayHealth[], workouts: DayWorkout[], today: string): YearAgo | null {
+  const date = yearBefore(today)
+  const entry = entryOn(entries, date)
+  const sessions = workoutsOn(workouts, date)
+  const workoutMin = minutesOn(workouts, date)
+  const weight = entry?.weight_lbs ?? null
+  const sleepMin = health.find(h => h.date === date)?.sleep_total_min ?? null
+  const rhr = entry?.rhr ?? null
+  if (weight == null && !workoutMin && sleepMin == null && rhr == null) return null
+  const main = best(sessions, w => w.duration_min, 'max')?.item ?? sessions[0]
+  return { date, weight, workoutMin, workoutType: workoutMin ? main?.workout_type ?? null : null, sleepMin, rhr, notable: weight != null || workoutMin > 0 }
+}
+
+/** A record shorter than this is not one to chase: the first weeks would announce one every few days. */
+export const STREAK_RECORD_MIN = 7
+
+export interface StreakChase {
+  /** The run going now. */
+  streak: number
+  /** The longest run BEFORE this one, and the day it ended. */
+  record: number
+  end: string
+  /** record − streak: 1 is one day short, 0 level, −1 the first day past it. */
+  gap: 1 | 0 | -1
+  loggedToday: boolean
+}
+
+/**
+ * The current run of logged days against the longest one before it, on the three days that is
+ * worth saying: one short of the record, level with it, and the first day past it. Null on every
+ * other day, and while there is no earlier record long enough to count.
+ */
+export function streakChaseOf(entries: JournalEntry[], today: string): StreakChase | null {
+  const logged = entries.filter(isLoggedDay)
+  const dates = new Set(logged.map(e => e.date))
+  const streak = loggedStreakFromDates(dates, today)
+  if (!streak) return null
+  const loggedToday = dates.has(today)
+  const start = shiftDays(loggedToday ? today : shiftDays(today, -1), -(streak - 1))
+  const prior = longestLoggedStreak(logged.filter(e => e.date < start))
+  if (prior.days < STREAK_RECORD_MIN || !prior.end) return null
+  const gap = prior.days - streak
+  if (gap !== 1 && gap !== 0 && gap !== -1) return null
+  return { streak, record: prior.days, end: prior.end, gap, loggedToday }
 }
 
 // --- fever: a resting heart rate well over its own two-week average ---------------------------
@@ -273,35 +400,44 @@ export function isCleanWeek(tally: WeekTally | null): boolean {
 
 export interface MoodInputs {
   asleep: boolean
+  /** In bed on an afternoon's caffeine (wiredOf): asleep's seat, one eye open. */
+  wired: boolean
   fever: Fever | null
   drawStatus: PlannedDrawStatus | null
   hunger: Hunger
   sluggish: boolean
   sodasToday: number
   recovery: number | null
+  /** The home page's readiness call (readiness.ts), or null without enough history for one. */
+  readiness: ReadinessVerdict | null
 }
 
+// The readiness call sets its stance: on an easy day it sits the day out — held, so it sits back
+// down after every action. A day that is good to train gets a flex on arrival instead (the page's
+// one-shot): that is most days, and a figure that flexed all day would have no ordinary stance.
 export function heldPoseOf(i: MoodInputs): TickerPose | null {
-  if (i.asleep) return 'asleep'
+  if (i.asleep) return i.wired ? 'wired' : 'asleep'
   if (i.fever) return 'feverish'
   if (i.drawStatus === 'today') return 'nervous'
   if (i.hunger === 'hungry') return 'hungry'
   if (i.drawStatus === 'overdue') return 'impatient'
   if (i.sluggish) return null // the sluggish prop draws the coffee slump itself
   if (i.sodasToday >= 3) return 'worried'
+  if (i.readiness === 'easy') return 'sit'
   if (isPeakRecovery(i.recovery)) return 'happy'
   if (i.recovery != null && i.recovery < RECOVERY_RED_MAX) return 'worried'
   return null
 }
 
 export function moodWordOf(i: MoodInputs): string {
-  if (i.asleep) return 'asleep'
+  if (i.asleep) return i.wired ? 'wired' : 'asleep'
   if (i.fever) return 'feverish'
   if (i.drawStatus === 'today') return 'nervous'
   if (i.hunger === 'hungry') return 'hungry'
   if (i.drawStatus === 'overdue') return 'impatient'
   if (i.sluggish) return 'sleepy'
   if (i.sodasToday >= 3) return 'queasy'
+  if (i.readiness === 'easy') return 'resting'
   if (isPeakRecovery(i.recovery)) return 'great'
   if (i.recovery != null && i.recovery < RECOVERY_RED_MAX) return 'rough'
   return 'steady'
@@ -329,7 +465,7 @@ export function bowlFor(hunger: Hunger, doses: Array<{ compound: string }>, inje
 }
 
 /** Poses whose face is the point: the shades come off for them and go back on after. */
-export const BARE_EYED: ReadonlySet<TickerPose> = new Set<TickerPose>(['eating', 'gulp', 'jab1', 'jab2', 'mixing', 'petted', 'asleep'])
+export const BARE_EYED: ReadonlySet<TickerPose> = new Set<TickerPose>(['eating', 'gulp', 'jab1', 'jab2', 'mixing', 'petted', 'asleep', 'wired'])
 
 export interface AccessoryInputs {
   bowl: TickerProp

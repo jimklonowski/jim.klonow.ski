@@ -2,8 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   arrivalLine, dated, doseDoneLine, doseStartLine, drawTile, fedTile, flinchLine, gameHints, gotLine, helloLine, newsSince, outcomeForQuit, plateLine, playIntroLine,
-  quitRemark, quoteLines, recordLines, squeakFor, statTiles, todaySummaryLine, visitorsNews, walkEndLine, walkStartLine
+  quitRemark, quoteLines, recordLines, squeakFor, statTiles, todaySummaryLine, visitorsNews, walkEndLine, walkStartLine,
+  afterEffectOf, courseLine, drinkAsideLine, stanceLine, streakChaseLine, yearAgoLine
 } from '../shared/utils/tickerVoice.ts'
+import { TICKER_CHAT_VOICE, dailyDigestPrompt, weeklyDigestPrompt } from '../server/utils/digestPrompts.ts'
+import { AS_NEEDED, RULES, STANDING } from './_fixtures/protocol.mjs'
+import { GOALS } from './_fixtures/context.mjs'
 
 const TODAY = '2026-10-23'
 
@@ -45,7 +49,7 @@ const quoteBase = {
   rulesApply: true, due: 0, eaten: 0, missing: 0, missingNames: '', streak: 1, sodasThisWeek: 0, oldestOpen: null, mixes: [], mealIsYesterday: false,
   finasterideStreak: 0, maneTier: 0, nextMane: null, ageDays: null, weekTally: null, cycleClause: '', tier: 'hatchling', loggedDays: 12,
   latestScan: null, belly: 'lean', leanGain: null, arms: 'lean', earned: [], earnedCount: 2, achievementsTotal: 20, nextAchievement: null,
-  keeper: true, visits: null, visitorsBests: {}, visitorLabel: null, records: []
+  keeper: true, visits: null, visitorsBests: {}, visitorLabel: null, records: [], stance: null, course: null, yearAgo: null
 }
 
 test('talk skips what the data lacks and always has a streak, a soda count, a tier and the achievements to say', () => {
@@ -109,7 +113,8 @@ test('talk quotes each figure in its own words', () => {
 
 const arrivalBase = {
   today: TODAY, asleep: false, birthday: null, firstDate: '2025-06-01', fever: null, awayDays: 0, hunger: 'fed', missing: 0, missingNames: '',
-  sluggish: false, sleepMin: null, nextDraw: null, recovery: null, streak: 10, unloggedThisWeek: 0, oldestOpen: null, weight: null, ageDays: null, records: []
+  sluggish: false, sleepMin: null, nextDraw: null, recovery: null, streak: 10, unloggedThisWeek: 0, oldestOpen: null, weight: null, ageDays: null, records: [],
+  wired: null, stance: null, streakChase: null
 }
 
 test('the greeting: the most notable thing first, then an everyday line that rotates by the date', () => {
@@ -189,6 +194,86 @@ test('the one-shots\' lines', () => {
   assert.equal(walkStartLine(48, 112, true), 'walking off 48 min of workouts at 112 bpm (yesterday\'s)…')
   assert.equal(walkEndLine(48), '48 minutes — a proper outing. ♥')
   assert.equal(walkEndLine(20), '20 minutes walked together.')
+})
+
+// --- audit #44 item 91: the personality batch ---------------------------------------------------
+
+const EASY = { verdict: 'easy', headline: 'easy day', reasons: ['HRV 38 ms is 1.2 SD under your 28-day 45', '7-day strain 12.4 is 1.31× your 4-week 9.5'] }
+const GO = { verdict: 'go', headline: 'good to train', reasons: ['HRV 46 ms is at your 28-day 45'] }
+const CHASE = { streak: 9, record: 10, end: '2026-09-10', gap: 1, loggedToday: true }
+
+test('the flinch names the soda, and a drink that is not one gets an aside by its kind', () => {
+  assert.equal(flinchLine(1, 'dr pepper'), 'dr pepper. one soda. it noticed.')
+  assert.equal(flinchLine(3, 'coke'), 'coke. three sodas. it remembers.')
+  assert.equal(flinchLine(2, null), 'two sodas. it winced.', 'a soda logged without a name is counted as before')
+  assert.equal(drinkAsideLine({ name: 'gatorade', kind: 'sports', water: true }), 'gatorade. that one counts as water. it allowed it.')
+  assert.equal(drinkAsideLine({ name: 'unsweetened iced tea', kind: 'tea', water: true }), 'unsweetened iced tea. that one counts as water. it allowed it.')
+  assert.equal(drinkAsideLine({ name: 'peach tea', kind: 'tea', water: false }), 'peach tea. not a soda. it read the label anyway.')
+  assert.equal(drinkAsideLine({ name: 'coffee', kind: 'coffee', water: false }), 'coffee. not a soda, not water. it is awake now.')
+  assert.equal(drinkAsideLine({ name: 'monster', kind: 'energy', water: false }), 'monster. not a soda, technically. it can hear colours.')
+  assert.equal(drinkAsideLine({ name: 'lemonade', kind: 'other', water: false }), 'lemonade. not on the soda count. it looked the other way.')
+})
+
+test('isotretinoin: a word at the swallow, the lip balm after it, and the course as it stands', () => {
+  assert.equal(doseDoneLine('Isotretinoin 40 mg', 'Isotretinoin', false, false), 'Isotretinoin 40 mg — swallowed. the one that dries everything out. it finished the glass.')
+  assert.deepEqual(afterEffectOf('Isotretinoin'), { kind: 'balm', line: 'isotretinoin. (lip balm. it keeps one in each glove.)' })
+  assert.equal(courseLine({ daysElapsed: 45, cumulativeMg: 2200, pctOfLower: 16.4 }), 'isotretinoin, day 45: 2,200 mg down — 16% of the lower target. it has stopped licking its lips. (it hasn\'t.)')
+  assert.equal(courseLine({ daysElapsed: 1, cumulativeMg: 40, pctOfLower: null }), 'isotretinoin, day 1: 40 mg down. it has stopped licking its lips. (it hasn\'t.)', 'no weigh-in, no target to be a share of')
+  assert.ok(quoteLines({ ...quoteBase, course: { daysElapsed: 45, cumulativeMg: 2200, pctOfLower: 16.4 } }).some(l => l.startsWith('isotretinoin, day 45')))
+})
+
+test('the readiness stance: an easy day is the greeting, a day good to train is the flex\'s line', () => {
+  assert.equal(stanceLine(EASY), 'easy day. TICKER is sitting this one out — HRV 38 ms is 1.2 SD under your 28-day 45; 7-day strain 12.4 is 1.31× your 4-week 9.5.')
+  assert.equal(stanceLine(GO, true), 'good to train. (flex)', 'the flex has nothing to read: the reasons are TALK\'s')
+  assert.equal(stanceLine(GO), 'good to train. it has been stretching — HRV 46 ms is at your 28-day 45.')
+  assert.equal(stanceLine({ verdict: 'steady', headline: 'steady day', reasons: [] }), 'steady day. nothing heroic.')
+  assert.equal(stanceLine({ verdict: 'go', headline: 'room to push', reasons: [] }, true), 'room to push. (flex)')
+  assert.equal(arrivalLine({ ...arrivalBase, stance: EASY }), stanceLine(EASY))
+  assert.equal(arrivalLine({ ...arrivalBase, stance: EASY, recovery: 20 }), 'recovery 20% — TICKER is taking it easy today', 'a red recovery says it first')
+  assert.equal(arrivalLine({ ...arrivalBase, today: '2026-10-20', stance: GO }), 'TICKER looks up expectantly.', 'a go day is not a greeting')
+  assert.ok(quoteLines({ ...quoteBase, stance: GO }).includes(stanceLine(GO)))
+})
+
+test('callbacks: a year ago today, and the streak a day from the record', () => {
+  const then = { date: '2025-10-23', weight: 201.4, workoutMin: 75, workoutType: 'Cycling', sleepMin: 372, rhr: 58, notable: true }
+  assert.equal(yearAgoLine(then, { weight: 196.2, rhr: 52 }), 'a year ago today: 201.4 lb. 5.2 lighter at the last weigh-in. it kept the receipt.')
+  assert.equal(yearAgoLine(then, { weight: 203, rhr: 52 }), 'a year ago today: 201.4 lb. 1.6 heavier at the last weigh-in. it kept the receipt.')
+  assert.equal(yearAgoLine(then, { weight: null, rhr: null }), 'a year ago today: 201.4 lb. it kept the receipt.')
+  assert.equal(yearAgoLine({ ...then, weight: null }, { weight: 196.2, rhr: 52 }), 'a year ago today: 75 min of Cycling. it was there.')
+  assert.equal(yearAgoLine({ ...then, weight: null, workoutMin: 0, workoutType: null }, { weight: null, rhr: 52 }), 'a year ago today: 6h 12m of sleep. it was there for all of it.')
+  assert.equal(yearAgoLine({ ...then, weight: null, workoutMin: 0, workoutType: null, sleepMin: null }, { weight: null, rhr: 52 }), 'a year ago today: resting at 58 bpm — 52 now.')
+  assert.ok(quoteLines({ ...quoteBase, weight: 196.2, yearAgo: then }).includes('a year ago today: 201.4 lb. 5.2 lighter at the last weigh-in. it kept the receipt.'))
+
+  assert.equal(streakChaseLine(CHASE, TODAY), '9 days in a row — one short of the record, 10 ending Sep 10. tomorrow ties it. it isn\'t saying anything.')
+  assert.equal(streakChaseLine({ ...CHASE, loggedToday: false }, TODAY), '9 days in a row — one short of the record, 10 ending Sep 10. today ties it. it isn\'t saying anything.')
+  assert.equal(streakChaseLine({ ...CHASE, streak: 10, gap: 0 }, TODAY), '10 days in a row — level with the record from Sep 10. tomorrow makes a new one.')
+  assert.equal(streakChaseLine({ ...CHASE, streak: 11, gap: -1, end: '2025-09-10' }, TODAY), '11 days in a row — a new record, one past the 10 that ended Sep 10 2025. it counted twice.')
+  assert.equal(arrivalLine({ ...arrivalBase, streakChase: CHASE }), streakChaseLine(CHASE, TODAY))
+})
+
+test('wired at night: one eye open in place of asleep, and a pat finds it awake', () => {
+  assert.equal(arrivalLine({ ...arrivalBase, asleep: true, wired: { mg: 68, date: TODAY } }), '(one eye open — 68 mg of caffeine after 2 pm. it is trying.)')
+  assert.equal(arrivalLine({ ...arrivalBase, asleep: true }), '(asleep — it\'s late. up at 6)')
+  assert.equal(squeakFor(1, true, true), '(it was awake anyway.)')
+  assert.equal(squeakFor(1, true), '(it stirs, smiles… and goes back to sleep)')
+})
+
+// One character, two registers: the stage narrates it in the third person, the digests and /ask
+// speak as it. The prompts are told about the stage's manner with lines the stage really says.
+test('one voice: the digest and /ask prompts quote the stage, and the quotes are real stage lines', () => {
+  const protocol = { rules: RULES, standing: STANDING, asNeeded: AS_NEEDED, supplements: [] }
+  const prompts = [
+    dailyDigestPrompt('2026-11-19', 'x', '', protocol, GOALS),
+    weeklyDigestPrompt('2026-11-08', '2026-11-14', 'x', '', protocol, GOALS),
+    TICKER_CHAT_VOICE
+  ]
+  const quoted = [flinchLine(1), arrivalLine({ ...arrivalBase, awayDays: 4 })]
+  assert.deepEqual(quoted, ['one soda. it noticed.', 'it\'s been 4 days. it sat down on day one and waited.'])
+  for (const prompt of prompts) {
+    assert.ok(prompt.includes('the same TICKER whose own page'), 'the prompt knows about the stage')
+    for (const line of quoted) assert.ok(prompt.includes(`"${line}"`), `quotes: ${line}`)
+    assert.ok(prompt.includes('First person'), 'and still speaks for itself')
+  }
 })
 
 test('the games: the intro by game, the quit remark by what the run earned', () => {

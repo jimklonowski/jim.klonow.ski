@@ -4,8 +4,10 @@ import {
   BARE_EYED, DEMO_UNREACHABLE, FEVER_BPM, WORLD_DAYS, accessoriesFor, achievementsOf, best, birthdayOf, bowlFor, clockLabel, cobwebsFor,
   crusherWallOf, doseDatesOf, doseKeysOf, dropGermsOf, feverOf, heldPoseOf, hourOf, hungerOf, invaderKindFor, invadersWaveOf, isAsleep, isCleanWeek, isEvening, isInjected, isNight, mazeGhostsOf, mealDayOf,
   moodWordOf, oldestOpenVial, paddleScaleFor, practiceWords, reachableAchievements, skyFor, sodasInWeek, unloggedInWeek, walkDayOf, walkPropFor,
-  weekTallyOf, workoutHrOf, worldDaysOf
+  weekTallyOf, workoutHrOf, worldDaysOf,
+  STREAK_RECORD_MIN, WIRED_CAFFEINE_MG, dayDrinksOf, streakChaseOf, wiredOf, yearAgoOf, yearBefore
 } from '../shared/utils/tickerDay.ts'
+import { shiftDays } from '../shared/utils/dates.ts'
 import { MANE_TIERS } from '../shared/utils/tickerWardrobe.ts'
 import { RULES } from './_fixtures/protocol.mjs'
 
@@ -79,7 +81,7 @@ test('cobwebs gather on unlogged days of the last week (yesterday back, never to
 })
 
 test('the mood ladder: one order, read as a pose and as a word', () => {
-  const base = { asleep: false, fever: null, drawStatus: null, hunger: 'fed', sluggish: false, sodasToday: 0, recovery: null }
+  const base = { asleep: false, wired: false, fever: null, drawStatus: null, hunger: 'fed', sluggish: false, sodasToday: 0, recovery: null, readiness: null }
   assert.deepEqual([heldPoseOf(base), moodWordOf(base)], [null, 'steady'])
   assert.deepEqual([heldPoseOf({ ...base, asleep: true, fever: { rhr: 1, baseline: 1, over: 9 } }), moodWordOf({ ...base, asleep: true })], ['asleep', 'asleep'])
   assert.deepEqual([heldPoseOf({ ...base, fever: { rhr: 60, baseline: 50, over: 10 } }), moodWordOf({ ...base, fever: { rhr: 60, baseline: 50, over: 10 } })], ['feverish', 'feverish'])
@@ -91,6 +93,83 @@ test('the mood ladder: one order, read as a pose and as a word', () => {
   assert.deepEqual([heldPoseOf({ ...base, recovery: 85 }), moodWordOf({ ...base, recovery: 85 })], ['happy', 'great'])
   assert.deepEqual([heldPoseOf({ ...base, recovery: 20 }), moodWordOf({ ...base, recovery: 20 })], ['worried', 'rough'])
   assert.deepEqual([heldPoseOf({ ...base, recovery: 50 }), moodWordOf({ ...base, recovery: 50 })], [null, 'steady'])
+  // Audit #44 item 91. In bed on late caffeine it has one eye open; awake, the caffeine changes nothing.
+  assert.deepEqual([heldPoseOf({ ...base, asleep: true, wired: true }), moodWordOf({ ...base, asleep: true, wired: true })], ['wired', 'wired'])
+  assert.deepEqual([heldPoseOf({ ...base, wired: true }), moodWordOf({ ...base, wired: true })], [null, 'steady'])
+  assert.ok(BARE_EYED.has('wired'), 'the shades come off for the one open eye')
+  // The readiness call: an easy day is held sitting — over a good recovery, under anything louder; a day good to train holds nothing (the page flexes once).
+  assert.deepEqual([heldPoseOf({ ...base, readiness: 'easy' }), moodWordOf({ ...base, readiness: 'easy' })], ['sit', 'resting'])
+  assert.deepEqual([heldPoseOf({ ...base, readiness: 'easy', recovery: 85 }), moodWordOf({ ...base, readiness: 'easy', recovery: 85 })], ['sit', 'resting'])
+  assert.deepEqual([heldPoseOf({ ...base, readiness: 'easy', sodasToday: 3 }), moodWordOf({ ...base, readiness: 'easy', sodasToday: 3 })], ['worried', 'queasy'])
+  assert.deepEqual([heldPoseOf({ ...base, readiness: 'go' }), moodWordOf({ ...base, readiness: 'go' })], [null, 'steady'])
+  assert.deepEqual([heldPoseOf({ ...base, readiness: 'steady' }), moodWordOf({ ...base, readiness: 'steady' })], [null, 'steady'])
+})
+
+test('wired: past bedtime on enough late caffeine — and after midnight it is yesterday afternoon\'s', () => {
+  const bottle = { time: '15:00', drink: 'Dr Pepper', size: '20oz bottle' } // 68 mg, after 14:00
+  const can = { time: '16:00', drink: 'Coke', size: '12oz can' } // 34 mg
+  const morning = { time: '09:00', drink: 'Coffee', size: '12oz cup' } // 140 mg, but before 14:00
+  assert.ok(34 < WIRED_CAFFEINE_MG && WIRED_CAFFEINE_MG <= 68, 'one can of cola lets it sleep; a 20 oz bottle does not')
+  assert.deepEqual(wiredOf([day(TODAY, { sodas: [bottle] })], TODAY, 22), { mg: 68, date: TODAY })
+  assert.equal(wiredOf([day(TODAY, { sodas: [bottle] })], TODAY, 21), null, 'not in bed yet')
+  assert.equal(wiredOf([day(TODAY, { sodas: [bottle] })], TODAY, null), null, 'the clock has not ticked')
+  assert.equal(wiredOf([day(TODAY, { sodas: [can, morning] })], TODAY, 23), null, 'the morning coffee is not late caffeine')
+  assert.deepEqual(wiredOf([day(TODAY, { sodas: [can, can] })], TODAY, 23), { mg: 68, date: TODAY }, 'two late cans add up')
+  assert.deepEqual(wiredOf([day('2026-10-22', { sodas: [bottle] })], TODAY, 1), { mg: 68, date: '2026-10-22' }, '1 am: the date rolled over, the caffeine did not')
+  assert.equal(wiredOf([day('2026-10-22', { sodas: [bottle] })], TODAY, 23), null, 'by the next night it has worn off')
+})
+
+test('the day\'s drinks, split the way the meters split them: the newest soda and the newest drink that is not one', () => {
+  const list = [
+    { time: '09:00', drink: 'Coffee', size: '12oz cup' },
+    { time: '12:30', drink: 'Dr Pepper', size: '12oz can' },
+    { time: '15:00', drink: 'Gatorade', size: '20oz bottle' },
+    { time: '13:00', drink: ' Coke ', size: '12oz can' }
+  ]
+  assert.deepEqual(dayDrinksOf(list), {
+    soda: { name: 'coke', kind: 'soda', water: false },
+    other: { name: 'gatorade', kind: 'sports', water: true },
+    others: 2
+  })
+  assert.deepEqual(dayDrinksOf([{ time: '10:00' }]), { soda: { name: null, kind: 'soda', water: false }, other: null, others: 0 }, 'an unnamed drink is a soda with no name to say')
+  assert.equal(dayDrinksOf([{ drink: 'Sprite' }, { drink: 'Root Beer' }]).soda.name, 'root beer', 'with no clock to go by, the later row is the newer')
+  assert.deepEqual(dayDrinksOf([{ time: '08:00', drink: 'Peach Tea', size: '12oz can' }]).other, { name: 'peach tea', kind: 'tea', water: false })
+  assert.deepEqual(dayDrinksOf(null), { soda: null, other: null, others: 0 })
+})
+
+test('callbacks: this day last year from whatever the log holds for it', () => {
+  assert.equal(yearBefore(TODAY), '2025-10-23')
+  assert.equal(yearBefore('2028-02-29'), '2027-02-28', 'a leap day looks back at the 28th')
+  const w = (duration_min, workout_type) => ({ date: '2025-10-23', duration_min, workout_type, avg_hr: null })
+  const health = [{ date: '2025-10-23', recovery_score: 60, sleep_total_min: 372 }]
+  assert.deepEqual(
+    yearAgoOf([day('2025-10-23', { weight_lbs: 201.4, rhr: 58 })], health, [w(30, 'Walk'), w(45.4, 'Cycling')], TODAY),
+    { date: '2025-10-23', weight: 201.4, workoutMin: 75, workoutType: 'Cycling', sleepMin: 372, rhr: 58, notable: true }
+  )
+  assert.deepEqual(
+    yearAgoOf([], health, [], TODAY),
+    { date: '2025-10-23', weight: null, workoutMin: 0, workoutType: null, sleepMin: 372, rhr: null, notable: false },
+    'a night alone is there to quote, not to bring up unasked'
+  )
+  assert.equal(yearAgoOf([day('2025-10-22', { weight_lbs: 200 })], [], [], TODAY), null, 'the day before is not the day')
+})
+
+test('callbacks: the streak against the record before it, on the three days worth saying', () => {
+  const run = (from, n) => Array.from({ length: n }, (_, i) => day(shiftDays(from, i), { notes: 'x' }))
+  const record = run('2026-09-01', 10) // Sep 1–10
+  const chase = n => streakChaseOf([...record, ...run(shiftDays(TODAY, -(n - 1)), n)], TODAY)
+  assert.deepEqual(chase(9), { streak: 9, record: 10, end: '2026-09-10', gap: 1, loggedToday: true })
+  assert.deepEqual(chase(10), { streak: 10, record: 10, end: '2026-09-10', gap: 0, loggedToday: true })
+  assert.deepEqual(chase(11), { streak: 11, record: 10, end: '2026-09-10', gap: -1, loggedToday: true })
+  assert.equal(chase(12), null, 'two past the record is old news')
+  assert.equal(chase(4), null, 'nowhere near it')
+  // Today not logged yet: the run through yesterday still stands, and logging today is the next step.
+  assert.deepEqual(
+    streakChaseOf([...record, ...run('2026-10-14', 9)], TODAY),
+    { streak: 9, record: 10, end: '2026-09-10', gap: 1, loggedToday: false }
+  )
+  assert.equal(streakChaseOf([...run('2026-09-01', STREAK_RECORD_MIN - 1), ...run(shiftDays(TODAY, -4), 5)], TODAY), null, 'a record under a week is not one to chase')
+  assert.equal(streakChaseOf(record, TODAY), null, 'no run going')
 })
 
 test('a jab or a swallow: the standing rule, then the oral words, then the catalogue', () => {

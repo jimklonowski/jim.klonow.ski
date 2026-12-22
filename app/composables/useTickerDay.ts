@@ -7,10 +7,13 @@ import { scheduledFor } from '#shared/utils/protocolRules'
 import type { ProtocolRule, StandingCompound } from '#shared/utils/protocolRules'
 import { cycleProgress, cycleStatusOn, relevantCycle } from '#shared/utils/cycles'
 import type { Cycle } from '#shared/utils/cycles'
+import { courseDoses, courseStats, isotretinoinCycle, plannedMgPerDay } from '#shared/utils/accutane'
+import type { DrinkLabels } from '#shared/utils/drinks'
+import { readiness } from '#shared/utils/readiness'
 import {
-  birthdayOf, bowlFor, cobwebsFor, crusherWallOf, daySeedOf, doseDatesOf, doseKeysOf, entryOn, feverOf, hungerOf, isCleanWeek, isInjected,
-  latestVital, dropGermsOf, invadersWaveOf, mazeGhostsOf, mealDayOf, minutesOn as minutesOnDay, oldestOpenVial, paddleScaleFor, sodasInWeek, standingPlateOf, unloggedInWeek, walkDayOf,
-  walkPropFor, weekTallyOf, workoutHrOf, workoutsOn as workoutsOnDay, worldDaysOf
+  birthdayOf, bowlFor, cobwebsFor, crusherWallOf, dayDrinksOf, daySeedOf, doseDatesOf, doseKeysOf, entryOn, feverOf, hungerOf, isCleanWeek, isInjected,
+  latestVital, dropGermsOf, invadersWaveOf, mazeGhostsOf, mealDayOf, minutesOn as minutesOnDay, oldestOpenVial, paddleScaleFor, sodasInWeek, standingPlateOf, streakChaseOf, unloggedInWeek, walkDayOf,
+  walkPropFor, weekTallyOf, wiredOf, workoutHrOf, workoutsOn as workoutsOnDay, worldDaysOf, yearAgoOf
 } from '#shared/utils/tickerDay'
 import type { DayDraw, DayVial } from '#shared/utils/tickerDay'
 import {
@@ -40,6 +43,10 @@ export interface TickerDaySources {
   rulesApply: boolean
   /** Dusk to midnight on the home clock (useTickerClock) — due doses still unlogged then make it hungry. */
   evening: Ref<boolean>
+  /** The home clock's hour (useTickerClock); null before it has ticked. Past bedtime, late caffeine keeps one eye open. */
+  hour: Ref<number | null>
+  /** The owner's own label figures for drinks, where the session may read them; the built-in table otherwise. */
+  drinkLabels?: Ref<DrinkLabels> | null
 }
 
 /**
@@ -57,6 +64,10 @@ export function useTickerDay(s: TickerDaySources) {
   const todayEntry = computed(() => entryOn(entries.value, today.value))
   const sodasToday = computed(() => sodasOnly(todayEntry.value?.sodas).length)
   const sodasThisWeek = computed(() => sodasInWeek(entries.value, today.value))
+  /** Today's drinks as the meters split them: the newest soda (the flinch names it) and the newest drink that isn't one. */
+  const dayDrinks = computed(() => dayDrinksOf(todayEntry.value?.sodas))
+  /** In bed on an afternoon's caffeine: one eye open instead of asleep. */
+  const wired = computed(() => wiredOf(entries.value, today.value, s.hour.value, s.drinkLabels?.value))
   // Meals and walks fall back ONE day when today is still empty (tickerDay.ts mealDayOf / walkDayOf).
   const mealDay = computed(() => mealDayOf(entries.value, today.value))
   const mealIsYesterday = computed(() => mealDay.value !== today.value)
@@ -84,6 +95,8 @@ export function useTickerDay(s: TickerDaySources) {
   const recovery = computed(() => latestRecovery(health.value))
   const sleepMin = computed(() => latestSleepMin(health.value))
   const sluggish = computed(() => isSluggish(health.value))
+  /** The home page's readiness call for today (HRV against its baseline, the week's strain against the month's). */
+  const ready = computed(() => readiness(entries.value, health.value, today.value))
 
   const streak = computed(() => loggedStreak(entries.value, today.value))
   const weight = computed(() => latestVital(entries.value, 'weight_lbs'))
@@ -94,6 +107,9 @@ export function useTickerDay(s: TickerDaySources) {
   const firstDate = computed(() => firstLoggedDay(entries.value))
   const ageDays = computed(() => ageDaysOf(entries.value, today.value))
   const birthday = computed(() => birthdayOf(firstDate.value, today.value))
+  // The callbacks: this day last year, and the streak within a day of the record before it.
+  const yearAgo = computed(() => yearAgoOf(entries.value, health.value, workouts.value, today.value))
+  const streakChase = computed(() => streakChaseOf(entries.value, today.value))
 
   const drawDates = computed(() => (s.labs.value ?? []).map(d => d.date).sort())
   const nextDraw = computed(() => nextPlannedDraw(s.planned.value ?? [], drawDates.value, today.value))
@@ -159,6 +175,13 @@ export function useTickerDay(s: TickerDaySources) {
     return ` — week ${p.week} of ${p.totalWeeks} of ${cycle.name}`
   })
 
+  /** The isotretinoin course while it runs (accutane.ts): the day it is on and the milligrams so far, from the dose log. */
+  const course = computed(() => {
+    const cycle = isotretinoinCycle(s.cycles.value ?? [], today.value)
+    if (!cycle || cycleStatusOn(cycle, today.value) !== 'active') return null
+    return courseStats(cycle, courseDoses(entries.value), weight.value, today.value, plannedMgPerDay(cycle))
+  })
+
   // --- what the compounds leave on it ---------------------------------------------------------
   // The daily-med streaks count the dose log OR the standing schedule (tickerWardrobe.ts medStreak).
   const finasterideStreak = computed(() => finasterideStreakOf(entries.value, today.value, s.standing.value))
@@ -197,6 +220,7 @@ export function useTickerDay(s: TickerDaySources) {
   }))
 
   return {
+    dayDrinks, wired, ready, yearAgo, streakChase, course,
     todayEntry, sodasToday, sodasThisWeek, yesterday: computed(() => shiftDays(today.value, -1)), mealDay, mealIsYesterday, dosesToday, standingToday, mixesToday,
     workoutsOn, minutesOn, walkDay, walkIsYesterday, workoutMinutes, workoutHr, walkProp,
     recovery, sleepMin, sluggish, streak, weight, latestHrv, firstDate, ageDays, birthday, drawDates, nextDraw, oldestOpen, fever,
