@@ -1,7 +1,11 @@
 <template>
   <!-- The bar itself is the suite's (base layer); what it says is this app's. -->
   <SuiteStatusLine>
-    <div class="contents whitespace-nowrap">
+    <!-- The size is said here as well as on the bar: the layer's bar asks for `text-label`, but
+         Nuxt UI's class merge files that with `text-muted` as a color and drops it, so the strip
+         drew at the 13px body size (three tall lines on a phone). On this plain element nothing
+         merges; `contents` makes no box, but the cells still inherit the size from it. -->
+    <div class="contents whitespace-nowrap text-label">
       <span class="text-muted shrink-0">
         {{ todayLabel }}
       </span>
