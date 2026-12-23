@@ -362,7 +362,7 @@
       class="bg-bg min-w-0 lg:col-span-2 xl:col-span-1 xl:min-h-0"
     >
       <div
-        class="px-6 pt-4 pb-5 xl:sticky xl:top-0 xl:h-full xl:max-h-[calc(100dvh_-_var(--chrome-above)_-_var(--chrome-below)_+_var(--chrome-scrolled,0px))] xl:flex xl:flex-col xl:min-h-0"
+        class="px-6 pt-4 pb-5 xl:sticky xl:top-0 xl:h-full xl:max-h-[calc(100dvh-var(--chrome-above)-var(--chrome-below)+var(--chrome-scrolled,0px))] xl:flex xl:flex-col xl:min-h-0"
         :style="{ '--chrome-scrolled': `${chromeScrolled}px` }"
       >
         <HomeDigest

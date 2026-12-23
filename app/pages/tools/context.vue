@@ -53,7 +53,7 @@
           <span class="text-prose text-hi tabular-nums">{{ spanLabel(e) }}</span>
           <span
             v-if="e.label"
-            class="shrink-0 text-meta text-accent border border-line-accent px-1.5 py-0.5"
+            class="tui-chip shrink-0 text-meta px-1.5 py-0.5"
             title="Drawn as a band on the trend charts"
           >{{ e.label }}</span>
           <span

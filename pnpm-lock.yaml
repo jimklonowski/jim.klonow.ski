@@ -52,8 +52,8 @@ importers:
         specifier: ^1.24.0
         version: 1.24.0(zod@4.6.7)
       '@klonowski/base':
-        specifier: github:jimklonowski/base.klonow.ski#2026.12.22b
-        version: https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/b7f09a00dd0e5d25e71474b34ad86b3a5ed4a1db(c7823b61ef569c6289fdd923049fa20e)
+        specifier: github:jimklonowski/base.klonow.ski#2026.12.23
+        version: https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/1c3ba23f8ac09b917ed93d1bf5b19199a9ec9354(0bfbd786d5cba9999b59656efa66e095)
       '@tanstack/charts':
         specifier: ^1.5.1
         version: 1.5.1(vue@3.5.48(typescript@6.0.3))
@@ -764,6 +764,9 @@ packages:
   '@iconify-json/lucide@1.2.168':
     resolution: {integrity: sha512-wxyPaFU/mjTz+3AKZN+bgXshr1bV/t+sHOz4F84NeKDB8w6zkVQPTTefnHuT08DaJL/xWbZGbXPjZ6jc8etIfA==}
 
+  '@iconify-json/lucide@1.2.169':
+    resolution: {integrity: sha512-GnhLzCgHttslo1V6BpHHDVh12jlEoG0xkpSxrCjMU4k3iJBBeWrOudNNgc6xmfDZ3NDc8LSy2kOrsGmwNgI9TQ==}
+
   '@iconify-json/simple-icons@1.2.107':
     resolution: {integrity: sha512-rSewGYyWwItIp+wn9sUC6V4ILwwkOxYaVVrw3Tn/oL3R1OuQUEvgyY7Tu9B9sJCBwq2b2yogbyJ7xaxa7EFXFA==}
 
@@ -989,13 +992,20 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@klonowski/base@https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/b7f09a00dd0e5d25e71474b34ad86b3a5ed4a1db':
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/b7f09a00dd0e5d25e71474b34ad86b3a5ed4a1db}
-    version: 2026.12.22b
+  '@klonowski/base@https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/1c3ba23f8ac09b917ed93d1bf5b19199a9ec9354':
+    resolution: {gitHosted: true, tarball: https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/1c3ba23f8ac09b917ed93d1bf5b19199a9ec9354}
+    version: 2026.12.23
     engines: {node: ^22.22.3 || ^24.15.0}
     peerDependencies:
+      fontkit: ^3.1.1
       nuxt: ^4.7.0
+      sharp: ^0.35.5
       vue: 3.5.48
+    peerDependenciesMeta:
+      fontkit:
+        optional: true
+      sharp:
+        optional: true
 
   '@mapbox/node-pre-gyp@2.0.3':
     resolution: {integrity: sha512-uwPAhccfFJlsfCxMYTwOdVfOz3xqyj8xYL3zJj8f0pb30tLohnnFPhLuqp4/qoEz8sNxe4SESZedcBojRefIzg==}
@@ -7281,6 +7291,10 @@ snapshots:
     dependencies:
       '@iconify/types': 2.0.0
 
+  '@iconify-json/lucide@1.2.169':
+    dependencies:
+      '@iconify/types': 2.0.0
+
   '@iconify-json/simple-icons@1.2.107':
     dependencies:
       '@iconify/types': 2.0.0
@@ -7460,9 +7474,9 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@klonowski/base@https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/b7f09a00dd0e5d25e71474b34ad86b3a5ed4a1db(c7823b61ef569c6289fdd923049fa20e)':
+  '@klonowski/base@https://codeload.github.com/jimklonowski/base.klonow.ski/tar.gz/1c3ba23f8ac09b917ed93d1bf5b19199a9ec9354(0bfbd786d5cba9999b59656efa66e095)':
     dependencies:
-      '@iconify-json/lucide': 1.2.168
+      '@iconify-json/lucide': 1.2.169
       '@nuxt/eslint': 1.17.0(@nuxt/schema@4.7.1)(@typescript-eslint/utils@8.67.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(@vue/compiler-sfc@3.5.48)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(eslint@10.17.0(jiti@2.7.0))(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(oxc-parser@0.161.0)(rolldown@1.3.4)(rollup@4.69.0)(srvx@1.0.8)(typescript@6.0.3)(unplugin@3.7.0(esbuild@0.28.2)(rolldown@1.3.4)(rollup@4.69.0)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
       '@nuxt/ui': 4.13.3(cfeb1d1e708614ed79a1a525beb288cb)
       '@vueuse/core': 15.1.0(vue@3.5.48(typescript@6.0.3))
@@ -7471,6 +7485,8 @@ snapshots:
       nuxt: 4.7.1(1ead435d25137777ebb4206af96e5043)
       tailwindcss: 4.3.5
       vue: 3.5.48(typescript@6.0.3)
+    optionalDependencies:
+      sharp: 0.35.5(@types/node@24.19.4)
     transitivePeerDependencies:
       - '@azure/app-configuration'
       - '@azure/cosmos'

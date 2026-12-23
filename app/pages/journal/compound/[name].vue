@@ -11,7 +11,7 @@
         />
         <span
           v-if="info"
-          class="text-meta text-accent border border-line-accent px-2 py-1 uppercase tracking-[0.08em]"
+          class="tui-chip text-meta px-2 py-1 uppercase tracking-[0.08em]"
         >{{ info.category }}</span>
         <span
           v-if="onDays.length"

@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",
-    "@klonowski/base": "github:jimklonowski/base.klonow.ski#2026.12.22b",
+    "@klonowski/base": "github:jimklonowski/base.klonow.ski#2026.12.23",
     "@tanstack/charts": "^1.5.1",
     "@unhead/vue": "^3.5.5",
     "exifr": "^7.1.3",

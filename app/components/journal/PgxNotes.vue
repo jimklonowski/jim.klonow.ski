@@ -30,7 +30,7 @@
         <span
           v-for="c in n.compounds"
           :key="c"
-          class="shrink-0 text-meta text-accent border border-line-accent px-1.5 py-0.5"
+          class="tui-chip shrink-0 text-meta px-1.5 py-0.5"
         >{{ c }}</span>
         <span
           v-for="m in n.markers"
