@@ -95,41 +95,10 @@
       @retry="refresh"
     />
 
-    <!-- AI summary readout — shared with the DEXA page; regen is PIN-gated inside the panel -->
-    <LabsAiSummaryPanel
-      v-if="latest"
-      class="mx-4 sm:mx-6 mt-4"
-      :summary="latestSummary"
-      :latest-date="latest.date"
-      endpoint="/api/labs/generate-summary"
-      noun="draw"
-      :can-regenerate="isOwner"
-      :default-open="isRecentDraw"
-      @regenerated="refresh"
-    />
-
-    <!-- The next booked draw: countdown, what it answers, dated prep. Owner plans/edits here. -->
-    <LabsPlannedDraws
-      class="mx-4 sm:mx-6 mt-4"
-      :plans="plannedDraws"
-      :draw-dates="drawDates"
-      :draws="draws"
-      :is-owner="isOwner"
-      @refresh="refreshPlanned"
-    />
-
-    <!-- Desk arithmetic for the viewed draw (item 77): PSA adjusted and its velocity, FIB-4,
-         cystatin C eGFR — from the profile's birth date and the schedule, never stored. -->
-    <LabsClinicalCalcs
-      v-if="latest"
-      class="mx-4 sm:mx-6 mt-4"
-      :draws="draws"
-      :draw="latest"
-      :birth-date="profileData?.birth_date"
-      :spans="calcSpans"
-      :is-owner="isOwner"
-    />
-
+    <!-- The numbers come first: the page is the bloodwork, by category. Everything read off them
+         (the summary, the next draw and what is due, the calculators) follows the cards — above
+         them, the three panels pushed the first reading past a phone's first screen (Jim,
+         2026-12-23). -->
     <div class="px-4 sm:px-6 py-4 space-y-2.5">
       <!-- Category tabs: equal-width segmented row with per-category counts -->
       <TuiTabs
@@ -157,6 +126,40 @@
       >
         No markers recorded in this category yet.
       </p>
+    </div>
+
+    <div class="px-4 sm:px-6 pb-4 space-y-4">
+      <!-- AI summary readout — shared with the DEXA page; regen is PIN-gated inside the panel -->
+      <LabsAiSummaryPanel
+        v-if="latest"
+        :summary="latestSummary"
+        :latest-date="latest.date"
+        endpoint="/api/labs/generate-summary"
+        noun="draw"
+        :can-regenerate="isOwner"
+        :default-open="isRecentDraw"
+        @regenerated="refresh"
+      />
+
+      <!-- The next booked draw: countdown, what it answers, dated prep. Owner plans/edits here. -->
+      <LabsPlannedDraws
+        :plans="plannedDraws"
+        :draw-dates="drawDates"
+        :draws="draws"
+        :is-owner="isOwner"
+        @refresh="refreshPlanned"
+      />
+
+      <!-- Desk arithmetic for the viewed draw (item 77): PSA adjusted and its velocity, FIB-4,
+           cystatin C eGFR — from the profile's birth date and the schedule, never stored. -->
+      <LabsClinicalCalcs
+        v-if="latest"
+        :draws="draws"
+        :draw="latest"
+        :birth-date="profileData?.birth_date"
+        :spans="calcSpans"
+        :is-owner="isOwner"
+      />
     </div>
 
     <!-- Bottom split: echo | genetic, each taking half the row -->
@@ -226,37 +229,13 @@
       </section>
     </div>
 
-    <!-- Trend charts for the key markers -->
+    <!-- Two markers against each other. A marker's own trend is its card's detail (tap a number);
+         the fixed row of trend charts that sat here drew the same lines a second time. -->
     <section
       v-if="entries.length >= 2"
       class="px-4 sm:px-6 py-4 border-t border-line"
     >
-      <TuiHeader label="TRENDS" />
-      <div
-        v-if="trendCards.length"
-        class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 mt-2.5"
-      >
-        <TrendCard
-          v-for="card in trendCards"
-          :key="card.key"
-          :label="card.label"
-          :unit="card.unit"
-          :data="card.data"
-          :mark-lines="timeTravelling && latest ? [latest.date] : []"
-          marker-key="marker"
-        />
-      </div>
-      <p
-        v-else
-        class="mt-2.5 text-small text-muted"
-      >
-        No marker has two readings to chart yet.
-      </p>
-
-      <TuiHeader
-        label="COMPARE"
-        class="mt-5"
-      >
+      <TuiHeader label="COMPARE">
         <span class="text-label text-muted normal-case">two markers, own axes</span>
       </TuiHeader>
       <LabsCompareCard
@@ -306,7 +285,6 @@ import { BIOMARKERS, isEchoFinding, isEchoOnly } from '~/data/biomarkers'
 import type { Category } from '~/data/biomarkers'
 import { TIMING_CAVEAT, drawTimingChips } from '#shared/utils/drawTimingView'
 import { E2_IMMUNOASSAY, E2_SENSITIVE, estradiolKeyOn, isEstradiolKey } from '#shared/utils/estradiol'
-import { isCensored, readingNoteOn } from '#shared/utils/labNotes'
 import { entriesAsOf, resolveAsOf } from '#shared/utils/labsTimeline'
 import { nextPlannedDraw } from '#shared/utils/plannedDraws'
 
@@ -501,23 +479,4 @@ const echoFooter = computed(() => {
 })
 
 const colorClass = qualitativeClass
-
-const CHART_MARKERS = ['testosterone_total', 'igf1', 'apob', 'hs_crp', 'vitamin_d', 'ferritin', 'la_volume_index']
-
-// A reading with its own note (a censored ceiling, a different assay) wears the ▲ the marker's
-// own detail chart gives it, so the move into it can't read as measured (audit #43 item 15).
-function chartData(markerKey: string) {
-  return entries.value
-    .filter(e => e.markers[markerKey] != null)
-    .map(e => ({ date: e.date, value: e.markers[markerKey] as number, marker: readingNoteOn(e, markerKey) || isCensored(e, markerKey) ? 'triangle' : '' }))
-}
-
-// Only the markers with a line to draw — two readings at least, as the DEXA page's trend cards
-// already require. The fixed list rendered an empty frame for a marker measured once or never
-// (the demo's LA volume index; IGF-1 before its first draw) (audit #43 item 39).
-const trendCards = computed(() =>
-  CHART_MARKERS
-    .map(key => ({ key, label: BIOMARKERS[key]?.label ?? key, unit: BIOMARKERS[key]?.unit, data: chartData(key) }))
-    .filter(card => card.data.length >= 2)
-)
 </script>

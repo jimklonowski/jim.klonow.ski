@@ -426,18 +426,21 @@ test('a dose step is a level the log held for three days, or one still ahead on 
   assert.deepEqual(doseSteps(stepped, days('2026-11-07', 44)), [])
 })
 
-test('the prescriber\'s labs are due on day 60: a draw from two weeks before counts, the first month\'s panel does not', () => {
+test('the prescriber\'s labs are due on day 60: a draw from three weeks before counts, the first month\'s panel does not', () => {
   const lipid = date => ({ date, markers: { triglycerides: 120, alt: 30 } })
   const end = '2027-08-20'
   assert.equal(REQUIRED_LABS_DAY, 60)
   assert.deepEqual(requiredLabs([], [], course.start_date, end), { due: '2027-01-05', drawDate: null, plan: null })
   // The owner's own day-31 panel is the first recheck, not these.
   assert.equal(requiredLabs([lipid('2026-12-07')], [], course.start_date, end).drawDate, null)
-  assert.equal(requiredLabs([lipid('2026-12-21')], [], course.start_date, end).drawDate, null)
-  assert.equal(requiredLabs([lipid('2026-12-07'), lipid('2026-12-22')], [], course.start_date, end).drawDate, '2026-12-22')
+  assert.equal(requiredLabs([lipid('2026-12-14')], [], course.start_date, end).drawDate, null)
+  assert.equal(requiredLabs([lipid('2026-12-07'), lipid('2026-12-15')], [], course.start_date, end).drawDate, '2026-12-15')
+  // The course as it ran: begun Nov 6, the day-30 recheck on Dec 5, the check-in's panel on
+  // Dec 19 (day 44, sixteen days early). The prescriber took that one, so the page does too.
+  assert.deepEqual(requiredLabs([lipid('2026-12-05'), lipid('2026-12-19')], [], '2026-11-06', end), { due: '2027-01-04', drawDate: '2026-12-19', plan: null })
   // Late still is them; a hormone-only panel never is.
   assert.equal(requiredLabs([{ date: '2027-01-04', markers: { testosterone_total: 900 } }, lipid('2027-02-10')], [], course.start_date, end).drawDate, '2027-02-10')
-  // Nothing drawn yet: the open booking inside two weeks either side of the day stands in.
+  // Nothing drawn yet: the open booking from three weeks before the day to two after stands in.
   const plans = [{ date: '2026-12-10', status: 'upcoming' }, { date: '2027-01-04', status: 'upcoming' }, { date: '2027-01-12', status: 'upcoming' }]
   assert.deepEqual(requiredLabs([], plans, course.start_date, end).plan, { date: '2027-01-04', status: 'upcoming' })
   assert.equal(requiredLabs([], [{ date: '2027-01-20', status: 'upcoming' }], course.start_date, end).plan, null, 'a month out is another draw')
@@ -505,8 +508,8 @@ test('while the course runs its markers are due when the prescriber\'s labs are,
   // Running, the required labs not on file: every course marker is due the day those are.
   const during = courseRetests([course, blast], [lipid('2026-10-17'), lipid('2026-12-07')], [], '2026-12-10')
   assert.deepEqual(Object.keys(during).sort(), [...COURSE_MARKERS].sort())
-  // …and only a draw from two weeks before that day can be them: the booking window opens then.
-  assert.deepEqual(during.triglycerides, { due: '2027-01-05', from: '2026-12-22', reason: 'the prescriber\'s labs, day 60 of the course' })
+  // …and only a draw from three weeks before that day can be them: the booking window opens then.
+  assert.deepEqual(during.triglycerides, { due: '2027-01-05', from: '2026-12-15', reason: 'the prescriber\'s labs, day 60 of the course' })
   // Those on file: nothing is due until the first draw off the drug.
   const after = courseRetests([course], [lipid('2026-12-07'), lipid('2027-01-04')], [], '2027-01-10')
   assert.deepEqual([after.ldl.due, after.ldl.from], ['2027-09-20', '2027-09-20'])

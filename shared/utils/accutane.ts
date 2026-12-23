@@ -283,8 +283,13 @@ export const RECHECK_WINDOW_DAYS = { from: 14, to: 70 } as const
  * planned draw like any other.
  */
 export const REQUIRED_LABS_DAY = 60
-/** How many days early a draw may be and still be those labs (a panel from the first month is not). */
-export const REQUIRED_LABS_EARLY_DAYS = 14
+/**
+ * How many days early a draw may be and still be those labs. Three weeks: the prescriber took a
+ * day-44 panel at the check-in for the next script (Dec 19 for a course begun Nov 6), which two
+ * weeks left out and the page went on calling the labs due. A panel from the first month — the
+ * day-30 recheck — is still not them.
+ */
+export const REQUIRED_LABS_EARLY_DAYS = 21
 /** A dose level has to hold for this many logged days before the log counts it as a step: one
  * doubled day to make up a missed one is not a titration. */
 export const DOSE_STEP_HOLD_DAYS = 3

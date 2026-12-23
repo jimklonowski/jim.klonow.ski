@@ -220,7 +220,7 @@ test('the course block: where it stands, the dose and its steps from the log, cu
   assert.equal(r.labs[0].ref, '<150')
   assert.equal(r.labsNote, 'Baseline = the newest reading in the 90 days before the first dose; on course = the newest reading since, of 1 on-course draw.')
 
-  // The required labs: booked, then drawn (a draw from two weeks before day 60 is them).
+  // The required labs: booked, then drawn (a draw in the three weeks before day 60 is them).
   const booked = courseReport({ cycles: [course], journal, draws: courseDraws, plans: [{ date: '2027-01-04', status: 'upcoming' }], asOf: '2026-12-11' })
   assert.equal(booked.lines[4], 'Required labs (lipids and liver by day 60, Jan 5, 2027): a draw is booked for Jan 4, 2027.')
   const drawn = courseReport({ cycles: [course], journal, draws: [...courseDraws, { date: '2026-12-28', markers: { ldl: 130 } }], plans: [], asOf: '2026-12-30' })
