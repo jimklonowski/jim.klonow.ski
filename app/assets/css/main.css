@@ -2,7 +2,8 @@
    are Tailwind `@theme` declarations, and those only make utilities in the stylesheet that
    imports Tailwind. The terminal theme (color tokens per accent and mode, the type ramp and the
    reader's size, .tui-label / .tui-btn / .tui-row-action / .num-display / .glow-dot, the `tap`
-   and `tap-actions` utilities, the touch and print rules) is the base layer's:
+   and `tap-actions` utilities, the chart styling and .chart-touch, the touch and print rules) is
+   the base layer's:
    node_modules/@klonowski/base/app/assets/css/theme.css. It began as this file. What is only the
    health app's goes below. */
 @import "tailwindcss";
@@ -27,33 +28,21 @@
    The selector is the layer's own, so this later copy is the one that holds. */
 :root, .dark, [data-accent] {
   --ui-container: 100%;
-}
 
-:root, .dark {
   /* Nuxt UI's Chart paints unnamed series from these, in order — the site's series palette
-     (accent first, then the indigo and cyan that keep a second and third line apart). */
+     (accent first, then the indigo and cyan that keep a second and third line apart). The layer
+     has a list of its own, made of the theme's hues; this one replaces it, under the layer's
+     selector for the same reason as above. The rest of a chart's look (labels, grid and axis
+     lines, the focused column, the tooltip's container, .chart-touch) is the layer's. */
   --ui-chart-1: var(--color-accent);
   --ui-chart-2: var(--color-indigo-dot);
   --ui-chart-3: var(--color-warn);
   --ui-chart-4: var(--color-danger);
   --ui-chart-5: var(--color-ember);
   --ui-chart-6: var(--color-cyan-dot);
-  /* The focused column behind a bar group (was echarts' axis-pointer shadow at the same alpha). */
-  --ts-chart-focus-fill: color-mix(in srgb, var(--color-accent) 6%, transparent);
 }
 
 @layer components {
-  /* A chart is scrubbed with a finger: dragging along the line must move the tooltip, not start
-     a text selection or the copy/look-up callout (the tooltip lives inside the chart's root, so
-     it is covered too). pan-y leaves vertical page scrolling to the browser and hands horizontal
-     drags to the chart. */
-  .chart-touch {
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-touch-callout: none;
-    touch-action: pan-y;
-  }
-
   /* A weekday chip (WeekdayPicker, the cycle form's compound rows), its state read off
      aria-pressed so the two cannot drift. ON is a filled block; OFF is an empty box with the
      letter struck through. Both used to be an outline, told apart only by the outline's colour,
@@ -85,24 +74,6 @@
   .tui-day[aria-pressed='true']:hover {
     border-color: var(--color-accent-hover);
     background: var(--color-accent-hover);
-  }
-
-
-  /* Nuxt UI's Chart (TanStack Charts). Its SVG sets sizes and opacities as presentation
-     attributes, which these rules outrank: labels at the micro size (so they follow the SIZE
-     setting) in the root's full mark colour, grid and axis lines in the tokens the echarts
-     charts used. Series colours come from the --ts-chart-* variables each chart sets. */
-  .ts-chart text {
-    font-size: calc(10px * var(--type-scale));
-    fill-opacity: 1;
-  }
-  .ts-chart__grid line {
-    stroke: var(--color-line-soft);
-    stroke-opacity: 1;
-  }
-  .ts-chart__axes line {
-    stroke: var(--color-line);
-    stroke-opacity: 1;
   }
 
 

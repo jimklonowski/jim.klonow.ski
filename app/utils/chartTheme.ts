@@ -58,8 +58,8 @@ export const BAND_COLORS = {
   outer: THEME['band-outer']
 } as const
 
-/** Axis colours. The grid and axis lines themselves are styled in main.css (`.ts-chart__grid`,
- * `.ts-chart__axes`); `guide` is the dashed vertical on a lab draw. */
+/** Axis colours. The grid and axis lines themselves are styled in the layer's theme.css
+ * (`.ts-chart__grid`, `.ts-chart__axes`); `guide` is the dashed vertical on a lab draw. */
 export const CHART_AXIS = {
   /** Horizontal grid lines — deliberately barely-there against the near-black panel. */
   split: THEME['line-soft'],

@@ -61,7 +61,7 @@ test('no arbitrary pixel font size is left in the app (the ramp is the only way 
 test('the app\'s own CSS sizes follow the reader\'s text size', () => {
   // A size set in CSS rather than by a ramp utility spells the calc out, so it scales too.
   const sizes = [...css.matchAll(/font-size:\s*([^;]+);/g)].map(m => m[1])
-  assert.ok(sizes.length >= 2, `font sizes set in main.css: ${sizes.length}`)
+  assert.ok(sizes.length >= 1, `font sizes set in main.css: ${sizes.length}`)
   for (const size of sizes) assert.match(size, /^calc\([\d.]+px \* var\(--type-scale\)\)$/, size)
 })
 
